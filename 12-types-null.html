@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Type tests, casts and null</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="12-types-null">
+<main><article>
+<h1>Type tests, casts and null</h1>
+<p class="lede">When a variable's type is a superclass or an interface, sometimes you need to ask what the object really is. And any object variable might hold <code>null</code>, no object at all. This lesson covers both, so your programs handle them safely.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Test an object's class with <code>instanceof</code>.</li>
+<li>Convert a reference to a more specific type with <code>as</code>.</li>
+<li>Understand <code>null</code>, and check for it before using a value.</li>
+<li>Read the runtime errors for null and bad casts.</li>
+</ul><p class="time">About 35 minutes.</p></section>
+
+<h2>Asking what something is: instanceof</h2>
+<p><code>x instanceof T</code> is <code>true</code> when <code>x</code> isn't <code>null</code> and its real class is <code>T</code>, a subclass of <code>T</code>, or implements the interface <code>T</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Animal:
+    def sound(self) -> str:
+        return "..."
+
+class Dog < Animal:
+    def sound(self) -> str:
+        return "woof"
+    def fetch(self) -> str:
+        return "fetching!"
+
+class Cat < Animal:
+    def sound(self) -> str:
+        return "meow"
+
+class Main:
+    static def main():
+        pets: List[Animal] = [new Dog(), new Cat(), new Dog()]
+        for p in pets:
+            print(p.sound(), p instanceof Dog, p instanceof Cat, p instanceof Animal)
+</textarea>
+
+<h2>Narrowing with as</h2>
+<p>Through an <code>Animal</code> variable you can only call <code>Animal</code> methods. To use <code>fetch</code>, which only dogs have, you first <dfn>cast</dfn> the reference to <code>Dog</code> with <code>as</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Animal:
+    def sound(self) -> str:
+        return "..."
+
+class Dog < Animal:
+    def fetch(self) -> str:
+        return "fetching!"
+
+class Cat < Animal:
+    def sound(self) -> str:
+        return "meow"
+
+class Main:
+    static def main():
+        pets: List[Animal] = [new Dog(), new Cat()]
+        for p in pets:
+            if p instanceof Dog:
+                d = p as Dog
+                print(d.fetch())
+            else:
+                print(p.sound())
+</textarea>
+<p>A cast doesn't change the object; it only changes what the compiler lets you do with the reference. If the object isn't really that type, the program stops:</p>
+<textarea class="code" data-lang="quill" data-run data-expect="crash">
+class Animal:
+    pass
+
+class Dog < Animal:
+    pass
+
+class Cat < Animal:
+    pass
+
+class Main:
+    static def main():
+        a: Animal = new Cat()
+        d = a as Dog       # it's a cat!
+        print("never printed")
+</textarea>
+<p>So always test with <code>instanceof</code> before casting with <code>as</code>. The compiler also rejects casts that could never work, such as between two unrelated classes.</p>
+<div class="callout tip"><span class="label">Prefer virtual methods</span>
+<p>If you find yourself writing long chains of <code>if x instanceof A ... elif x instanceof B ...</code>, that's often a sign the behaviour belongs in a method that each class overrides. Type tests are for the occasional special case, not the main design.</p></div>
+
+<h2>null</h2>
+<p><code>null</code> means “no object”. A variable or field of any class type, or of type <code>str</code>, can hold it. Class-typed fields and variables declared without a value start as <code>null</code>.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Node:
+    value: int
+    next: Node
+
+class Main:
+    static def main():
+        a = new Node()
+        a.value = 1
+        print(a.next == null)        # true: nothing linked yet
+        a.next = new Node()
+        a.next.value = 2
+        print(a.next.value)
+        name: str
+        print(name)                  # prints null
+</textarea>
+<p>Using a field or method on <code>null</code> is always a mistake, and Quill catches it at run time with a clear error instead of crashing mysteriously:</p>
+<textarea class="code" data-lang="quill" data-run data-expect="crash">
+class Node:
+    value: int
+    next: Node
+
+class Main:
+    static def main():
+        a = new Node()
+        print(a.next.value)
+</textarea>
+<h3>Checking for null</h3>
+<p>When something might be <code>null</code>, check before using it. Thanks to short-circuiting, you can combine the check with the use in one condition:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Person:
+    name: str
+    friend: Person
+    def init(self, name: str):
+        self.name = name
+
+class Main:
+    static def describe(p: Person):
+        if p.friend != null and p.friend.name.length() > 0:
+            print(p.name, "is friends with", p.friend.name)
+        else:
+            print(p.name, "has no friend listed")
+
+    static def main():
+        a = new Person("Ada")
+        b = new Person("Charles")
+        a.friend = b
+        Main.describe(a)
+        Main.describe(b)
+</textarea>
+<p>Here, if <code>p.friend</code> is <code>null</code>, the right side of <code>and</code> isn't evaluated at all, so <code>p.friend.name</code> is never touched.</p>
+<p>Some useful facts about null:</p>
+<ul>
+<li><code>print</code> and <code>str()</code> show a null object or string as <code>null</code>.</li>
+<li><code>null instanceof T</code> is always <code>false</code>, so an <code>instanceof</code> test doubles as a null check.</li>
+<li>Casting <code>null</code> with <code>as</code> gives <code>null</code> (no error).</li>
+<li><code>int</code>, <code>float</code> and <code>bool</code> can never be <code>null</code>.</li>
+</ul>
+
+<div class="quiz"><p><code>a: Animal = null</code>. What is <code>a instanceof Animal</code>?</p>
+<button>true</button><button data-correct>false</button><button>It crashes</button>
+<p class="why"><code>instanceof</code> is only true for an actual object. <code>null</code> isn't an object of any class.</p></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Make a linked chain of three <code>Node</code> objects (values 1, 2, 3) and print every value by following <code>next</code> until it's <code>null</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Node:
+    value: int
+    next: Node
+    def init(self, value: int, next: Node):
+        self.value = value
+        self.next = next
+
+class Main:
+    static def main():
+        head = new Node(1, new Node(2, new Node(3, null)))
+        n = head
+        while n != null:
+            print(n.value)
+            n = n.next
+</textarea></details></li>
+<li><p>Given a list of shapes (<code>Circle</code> and <code>Square</code>, both extending <code>Shape</code>), count how many are circles.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Shape:
+    pass
+class Circle < Shape:
+    pass
+class Square < Shape:
+    pass
+
+class Main:
+    static def main():
+        shapes: List[Shape] = [new Circle(), new Square(), new Circle()]
+        circles = 0
+        for s in shapes:
+            if s instanceof Circle:
+                circles += 1
+        print(circles, "circles")
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What happens if <code>x as Dog</code> is used on a <code>Cat</code>?</summary><p>The program stops with <code>error: invalid cast to Dog</code>.</p></details>
+<details><summary>What's the safe pattern for casting?</summary><p>Test with <code>instanceof</code> first, then cast inside the <code>if</code>.</p></details>
+<details><summary>Which types can hold <code>null</code>?</summary><p><code>str</code> and every class or interface type. Not <code>int</code>, <code>float</code> or <code>bool</code>.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>x instanceof T</code> tests the real class (and is false for <code>null</code>).</li>
+<li><code>x as T</code> narrows a reference; a wrong cast stops the program.</li>
+<li><code>null</code> means no object; check with <code>!= null</code> before using a value that might be missing.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

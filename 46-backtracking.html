@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recursion and backtracking</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="46-backtracking">
+<main><article>
+<h1>Recursion and backtracking</h1>
+<p class="lede">Some problems have no clever formula. You have to try possibilities: place a queen, try the next, and if you get stuck, undo the last choice and try another. That's <dfn>backtracking</dfn>, and recursion makes it surprisingly short. It solves puzzles, generates combinations, and powers everything from Sudoku solvers to the type checkers in compilers.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Think recursively: base case, smaller problem, combine.</li>
+<li>Generate all subsets, permutations and combinations.</li>
+<li>Use the choose–explore–unchoose pattern.</li>
+<li>Solve N-queens and Sudoku, and prune the search to make it fast.</li>
+</ul><p class="time">About 70 minutes.</p></section>
+
+<h2>Thinking recursively</h2>
+<p>A recursive solution answers three questions: What's the smallest case I can answer directly? How do I make the problem smaller? How do I combine the smaller answer into mine? Here's the classic Towers of Hanoi: move n discs from peg A to peg C, never putting a bigger disc on a smaller one.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Hanoi:
+    static def move(n: int, from: str, to: str, via: str, moves: List[str]):
+        if n == 0:
+            return                                    # nothing to move
+        Hanoi.move(n - 1, from, via, to, moves)       # get the n-1 smaller discs out of the way
+        moves.add("disc " + str(n) + ": " + from + " -> " + to)
+        Hanoi.move(n - 1, via, to, from, moves)       # put them back on top
+
+class Main:
+    static def main():
+        moves = new List[str]()
+        Hanoi.move(3, "A", "C", "B", moves)
+        for m in moves:
+            print(m)
+        for n in [10, 20]:
+            all = new List[str]()
+            Hanoi.move(n, "A", "C", "B", all)
+            print(n, "discs take", all.size(), "moves")
+</textarea>
+<p>You never have to picture all the moves. Trust that the recursive call works for n − 1 (this “leap of faith” is how recursion is meant to be read), and check that your step is right. Notice the count: 2ⁿ − 1 moves. Exponential growth is typical of “try everything” problems.</p>
+
+<h2>Generating subsets</h2>
+<p>For each item there are two choices: include it or leave it out. Recursion makes each choice in turn, going down one level per item:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Gen:
+    static def subsets(items: List[str], i: int, chosen: List[str], out: List[str]):
+        if i == items.size():
+            out.add("{" + ", ".join(chosen) + "}")
+            return
+        Gen.subsets(items, i + 1, chosen, out)       # leave item i out
+        chosen.add(items[i])                          # choose
+        Gen.subsets(items, i + 1, chosen, out)       # explore
+        chosen.pop()                                  # unchoose
+
+class Main:
+    static def main():
+        out = new List[str]()
+        Gen.subsets(["a", "b", "c"], 0, new List[str](), out)
+        print(out.size(), "subsets:", " ".join(out))
+</textarea>
+<p>That <strong>choose, explore, unchoose</strong> rhythm is the heart of backtracking. One shared list is modified as we go down and restored as we come back up, so we never copy it except to record an answer.</p>
+
+<h2>Permutations</h2>
+<p>For orderings, each level picks one of the items not used yet:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Gen:
+    static def perms(items: List[str], used: Array[bool], cur: List[str], out: List[str]):
+        if cur.size() == items.size():
+            out.add("".join(cur))
+            return
+        for i in range(items.size()):
+            if not used[i]:
+                used[i] = true
+                cur.add(items[i])
+                Gen.perms(items, used, cur, out)
+                cur.pop()
+                used[i] = false
+
+class Main:
+    static def main():
+        items = ["Q", "U", "I", "L"]
+        out = new List[str]()
+        Gen.perms(items, new Array[bool](items.size()), new List[str](), out)
+        print(out.size(), "orderings:", " ".join(out))
+</textarea>
+<p>n items have n! orderings: 4 give 24, 10 give 3,628,800, and 20 give more than two quintillion. Backtracking is only practical if you can avoid exploring most of them.</p>
+
+<div class="quiz"><p>How many subsets does a set of 10 items have?</p>
+<button>10</button><button>100</button><button data-correct>1024</button><button>3,628,800</button>
+<p class="why">Each item is in or out: 2 × 2 × … ten times = 2¹⁰ = 1024. (3,628,800 is 10!, the number of orderings.)</p></div>
+
+<h2>Pruning: N-queens</h2>
+<p>Place n chess queens on an n × n board so no two attack each other (same row, column or diagonal). Put one queen per row. In each row, try every column, but <strong>skip columns that are already attacked</strong>. Skipping hopeless branches early is called <dfn>pruning</dfn>, and it's what makes backtracking fast.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Queens:
+    n: int
+    cols: Array[bool]
+    diag1: Array[bool]       # row + col is the same along one diagonal
+    diag2: Array[bool]       # row - col + n - 1 along the other
+    place: Array[int]
+    solutions: int
+    tries: int
+
+    def init(self, n: int):
+        self.n = n
+        self.cols = new Array[bool](n)
+        self.diag1 = new Array[bool](2 * n)
+        self.diag2 = new Array[bool](2 * n)
+        self.place = new Array[int](n)
+
+    def solve(self, row: int):
+        if row == self.n:
+            self.solutions += 1
+            if self.solutions == 1:
+                self.show()
+            return
+        for c in range(self.n):
+            self.tries += 1
+            d1 = row + c
+            d2 = row - c + self.n - 1
+            if self.cols[c] or self.diag1[d1] or self.diag2[d2]:
+                continue                                   # prune: attacked
+            self.cols[c] = true
+            self.diag1[d1] = true
+            self.diag2[d2] = true
+            self.place[row] = c
+            self.solve(row + 1)
+            self.cols[c] = false
+            self.diag1[d1] = false
+            self.diag2[d2] = false
+
+    def show(self):
+        for r in range(self.n):
+            line = ""
+            for c in range(self.n):
+                if self.place[r] == c:
+                    line += "Q "
+                else:
+                    line += ". "
+            print(line)
+
+class Main:
+    static def main():
+        q = new Queens(8)
+        q.solve(0)
+        print("8 queens:", q.solutions, "solutions, found with", q.tries, "placements tried")
+        print("(blindly trying every arrangement of 8 queens in 64 squares: 4,426,165,368)")
+</textarea>
+<p>The three boolean arrays let us check “is this square attacked?” in O(1) instead of scanning the board, another big win.</p>
+
+<h2>Sudoku</h2>
+<p>Find an empty cell; try each digit 1–9 that doesn't clash with its row, column or box; recurse; undo if it leads nowhere. If there are no empty cells, it's solved.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Sudoku:
+    g: Array[int]
+    steps: int
+
+    def init(self, rows: List[str]):
+        self.g = new Array[int](81)
+        for r in range(9):
+            for c in range(9):
+                ch = rows[r].charAt(c)
+                if ch != ".":
+                    self.g[r * 9 + c] = ch.toInt()
+
+    def ok(self, r: int, c: int, d: int) -> bool:
+        for i in range(9):
+            if self.g[r * 9 + i] == d or self.g[i * 9 + c] == d:
+                return false
+        br = r / 3 * 3
+        bc = c / 3 * 3
+        for i in range(3):
+            for j in range(3):
+                if self.g[(br + i) * 9 + bc + j] == d:
+                    return false
+        return true
+
+    def solve(self) -> bool:
+        for cell in range(81):
+            if self.g[cell] == 0:
+                r = cell / 9
+                c = cell % 9
+                for d in range(1, 10):
+                    if self.ok(r, c, d):
+                        self.g[cell] = d
+                        self.steps += 1
+                        if self.solve():
+                            return true
+                        self.g[cell] = 0          # undo
+                return false                      # no digit fits: backtrack
+        return true                               # no empty cells
+
+    def show(self):
+        for r in range(9):
+            line = ""
+            for c in range(9):
+                line += str(self.g[r * 9 + c])
+                if c == 2 or c == 5:
+                    line += " |"
+                line += " "
+            print(line)
+            if r == 2 or r == 5:
+                print("------+-------+------")
+
+class Main:
+    static def main():
+        s = new Sudoku([
+            "53..7....", "6..195...", ".98....6.",
+            "8...6...3", "4..8.3..1", "7...2...6",
+            ".6....28.", "...419..5", "....8..79"])
+        if s.solve():
+            s.show()
+            print("solved after placing", s.steps, "digits")
+</textarea>
+
+<h2>The template</h2>
+<textarea class="code" data-lang="text">
+solve(state):
+    if state is a complete solution: record it (or return true)
+    for each choice available from state:
+        if the choice can't possibly work: skip it         (prune)
+        make the choice                                     (choose)
+        solve(the new state)                                (explore)
+        undo the choice                                     (unchoose)
+</textarea>
+<p>Almost every backtracking problem fits this shape: word searches, scheduling, crosswords, graph colouring, finding paths through mazes, even the parser you'll write in lesson 67 when it has to try alternatives.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Forgetting to unchoose: state leaks from one branch into the next.</li>
+<li>Recording the shared list itself instead of a copy (or a string made from it): every recorded answer ends up identical.</li>
+<li>No pruning: correct, but exponentially slow.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Print all combinations of k = 2 items from [a, b, c, d] (order doesn't matter).</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def combos(items: List[str], start: int, k: int, cur: List[str], out: List[str]):
+        if cur.size() == k:
+            out.add("".join(cur))
+            return
+        for i in range(start, items.size()):
+            cur.add(items[i])
+            Main.combos(items, i + 1, k, cur, out)
+            cur.pop()
+
+    static def main():
+        out = new List[str]()
+        Main.combos(["a", "b", "c", "d"], 0, 2, new List[str](), out)
+        print(" ".join(out))
+</textarea></details></li>
+<li><p>Find all ways to make 10 from the numbers [2, 3, 5, 7, 8] (each used at most once), pruning when the running total goes over.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def find(xs: List[int], i: int, left: int, cur: List[str]):
+        if left == 0:
+            print(" + ".join(cur))
+            return
+        if i == xs.size() or left < 0:
+            return
+        cur.add(str(xs[i]))
+        Main.find(xs, i + 1, left - xs[i], cur)
+        cur.pop()
+        Main.find(xs, i + 1, left, cur)
+
+    static def main():
+        Main.find([2, 3, 5, 7, 8], 0, 10, new List[str]())
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What are the three steps inside the backtracking loop?</summary><p>Choose, explore (recurse), unchoose.</p></details>
+<details><summary>What is pruning?</summary><p>Skipping choices that can't lead to a solution, before exploring them.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Recursion: base case, smaller problem, trust the recursive call.</li>
+<li>Subsets (2ⁿ) and permutations (n!) grow explosively.</li>
+<li>Backtracking = choose, explore, unchoose; prune hopeless branches early.</li>
+<li>Fast “is this allowed?” checks (like the queens' arrays) matter as much as pruning.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

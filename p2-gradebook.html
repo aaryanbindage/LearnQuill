@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project: a gradebook</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="p2-gradebook">
+<main><article>
+<h1>Project: a gradebook</h1>
+<p class="lede">You'll build a gradebook for a class of students: store each student's marks, work out averages and letter grades, rank the class, find each subject's top student, and draw a histogram. It uses everything from the last two parts: classes, encapsulation, lists, maps, sets and sorting.</p>
+
+<section class="goals"><h2>In this project you will</h2><ul>
+<li>Design classes that each own one responsibility.</li>
+<li>Store data in maps and lists, and keep it private.</li>
+<li>Sort objects with <code>compareTo</code> and produce ordered reports.</li>
+<li>Draw a simple text chart.</li>
+</ul><p class="time">About 60–90 minutes.</p></section>
+
+<h2>Step 1: a Student</h2>
+<p>Each student has a name and a mark (0 to 100) per subject. A map from subject to mark fits perfectly. We keep the map private and offer methods to use it:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Student:
+    name: str
+    private marks: Map[str, int]
+
+    def init(self, name: str):
+        self.name = name
+        self.marks = new Map[str, int]()
+
+    def setMark(self, subject: str, mark: int):
+        self.marks[subject] = mark.clamp(0, 100)
+
+    def mark(self, subject: str) -> int:
+        return self.marks.getOr(subject, 0)
+
+    def average(self) -> float:
+        if self.marks.isEmpty():
+            return 0.0
+        total = 0
+        for subject, m in self.marks:
+            total += m
+        return float(total) / self.marks.size()
+
+class Main:
+    static def main():
+        s = new Student("Ada")
+        s.setMark("maths", 92)
+        s.setMark("art", 71)
+        s.setMark("history", 140)     # clamped to 100
+        print(s.name, s.mark("history"), s.average())
+</textarea>
+<p>The <code>clamp</code> in <code>setMark</code> means a mistyped mark can never break the averages: the rule lives inside the class, where nothing can bypass it.</p>
+
+<h2>Step 2: letter grades and ranking</h2>
+<p>Let's add a letter grade based on the average, and make students sortable, best average first, with ties broken alphabetically:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Student:
+    name: str
+    private marks: Map[str, int]
+
+    def init(self, name: str):
+        self.name = name
+        self.marks = new Map[str, int]()
+
+    def setMark(self, subject: str, mark: int):
+        self.marks[subject] = mark.clamp(0, 100)
+
+    def mark(self, subject: str) -> int:
+        return self.marks.getOr(subject, 0)
+
+    def average(self) -> float:
+        if self.marks.isEmpty():
+            return 0.0
+        total = 0
+        for subject, m in self.marks:
+            total += m
+        return float(total) / self.marks.size()
+
+    def grade(self) -> str:
+        a = self.average()
+        if a >= 85:
+            return "A"
+        if a >= 70:
+            return "B"
+        if a >= 55:
+            return "C"
+        if a >= 40:
+            return "D"
+        return "E"
+
+    def compareTo(self, other: Student) -> int:
+        if self.average() > other.average():
+            return -1
+        if self.average() < other.average():
+            return 1
+        if self.name < other.name:
+            return -1
+        if self.name > other.name:
+            return 1
+        return 0
+
+class Main:
+    static def main():
+        a = new Student("Ada")
+        a.setMark("maths", 92)
+        a.setMark("art", 71)
+        b = new Student("Ben")
+        b.setMark("maths", 58)
+        b.setMark("art", 88)
+        c = new Student("Cal")
+        c.setMark("maths", 40)
+        c.setMark("art", 52)
+        roll = [c, b, a]
+        roll.sort()
+        for s in roll:
+            print(s.name, s.average(), s.grade())
+</textarea>
+
+<h2>Step 3: the Gradebook</h2>
+<p>Now a class to hold the whole class of students and produce reports. Notice how short each method is. The heavy lifting is in <code>Student</code>, and <code>Gradebook</code> just organises:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Student:
+    name: str
+    private marks: Map[str, int]
+
+    def init(self, name: str):
+        self.name = name
+        self.marks = new Map[str, int]()
+
+    def setMark(self, subject: str, mark: int):
+        self.marks[subject] = mark.clamp(0, 100)
+
+    def mark(self, subject: str) -> int:
+        return self.marks.getOr(subject, 0)
+
+    def average(self) -> float:
+        if self.marks.isEmpty():
+            return 0.0
+        total = 0
+        for subject, m in self.marks:
+            total += m
+        return float(total) / self.marks.size()
+
+    def grade(self) -> str:
+        a = self.average()
+        if a >= 85:
+            return "A"
+        if a >= 70:
+            return "B"
+        if a >= 55:
+            return "C"
+        if a >= 40:
+            return "D"
+        return "E"
+
+    def compareTo(self, other: Student) -> int:
+        if self.average() > other.average():
+            return -1
+        if self.average() < other.average():
+            return 1
+        if self.name < other.name:
+            return -1
+        if self.name > other.name:
+            return 1
+        return 0
+
+class Gradebook:
+    private students: Map[str, Student]
+    private subjects: Set[str]
+
+    def init(self):
+        self.students = new Map[str, Student]()
+        self.subjects = new Set[str]()
+
+    def record(self, name: str, subject: str, mark: int):
+        if not self.students.has(name):
+            self.students[name] = new Student(name)
+        self.students[name].setMark(subject, mark)
+        self.subjects.add(subject)
+
+    def ranking(self) -> List[Student]:
+        list = self.students.values()
+        list.sort()
+        return list
+
+    def topIn(self, subject: str) -> Student:
+        best: Student = null
+        for s in self.ranking():
+            if best == null or s.mark(subject) > best.mark(subject):
+                best = s
+        return best
+
+    def report(self):
+        print("== Ranking ==")
+        place = 1
+        for s in self.ranking():
+            avg = (s.average() * 10).round()
+            print(str(place).padLeft(2, " ") + ". " + s.name.padRight(8, " ") + (str(avg / 10) + "." + str(avg % 10)).padLeft(6, " ") + "  " + s.grade())
+            place += 1
+        print("== Top of each subject ==")
+        for subject in self.subjects.sortedItems():
+            t = self.topIn(subject)
+            print(subject.padRight(9, " ") + t.name + " (" + str(t.mark(subject)) + ")")
+
+class Main:
+    static def main():
+        book = new Gradebook()
+        data = "Ada maths 92,Ada art 71,Ada science 88,Ben maths 58,Ben art 88,Ben science 64,Cal maths 40,Cal art 52,Cal science 47,Dee maths 77,Dee art 90,Dee science 81"
+        for row in data.split(","):
+            parts = row.split(" ")
+            book.record(parts[0], parts[1], parts[2].toInt())
+        book.report()
+</textarea>
+<p>A few things to notice:</p>
+<ul>
+<li>The data arrives as one string, split into rows and then fields, as you would read a simple file. (Lesson 21 shows how to read real input.)</li>
+<li><code>record</code> creates a student the first time it sees their name: the “create if missing” pattern.</li>
+<li><code>best: Student = null</code> starts the “best so far” search with no candidate yet.</li>
+<li>The average is printed with one decimal place by rounding <code>average × 10</code> to an int and splitting it with <code>/</code> and <code>%</code>, a handy formatting trick.</li>
+</ul>
+
+<h2>Step 4: a histogram</h2>
+<p>Finally, a text chart of how many students got each grade. A map counts the grades, and <code>repeat</code> draws the bars:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        grades = ["A", "B", "A", "C", "B", "B", "E", "D", "B", "A", "C"]
+        counts = new Map[str, int]()
+        for g in grades:
+            counts[g] = counts.getOr(g, 0) + 1
+        for g in ["A", "B", "C", "D", "E"]:
+            n = counts.getOr(g, 0)
+            print(g + " | " + "#".repeat(n * 3) + " " + str(n))
+</textarea>
+<div class="try"><span class="label">Try it</span><p>Add a <code>histogram()</code> method to <code>Gradebook</code> in step 3 that draws this chart for the real students, and call it after <code>report()</code>.</p></div>
+
+<section class="exercises"><h2>Extensions</h2><ol>
+<li><p>Add a <code>subjectAverage(subject: str) -&gt; float</code> method to <code>Gradebook</code>. Write it in the editor for step 3, then compare with this answer (which shows just the new method and a minimal test).</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Gradebook:
+    private marks: Map[str, List[int]]
+    def init(self):
+        self.marks = new Map[str, List[int]]()
+    def record(self, subject: str, mark: int):
+        if not self.marks.has(subject):
+            self.marks[subject] = new List[int]()
+        self.marks[subject].add(mark)
+    def subjectAverage(self, subject: str) -> float:
+        ms = self.marks.getOr(subject, null)
+        if ms == null or ms.isEmpty():
+            return 0.0
+        total = 0
+        for m in ms:
+            total += m
+        return float(total) / ms.size()
+
+class Main:
+    static def main():
+        b = new Gradebook()
+        b.record("maths", 92)
+        b.record("maths", 58)
+        b.record("art", 71)
+        print(b.subjectAverage("maths"), b.subjectAverage("art"), b.subjectAverage("music"))
+</textarea></details></li>
+<li><p>Find the <dfn>median</dfn> of a list of marks (the middle value once sorted; for an even count, the average of the two middle values).</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def median(xs: List[int]) -> float:
+        s = xs.sorted()
+        n = s.size()
+        if n % 2 == 1:
+            return float(s[n / 2])
+        return (s[n / 2 - 1] + s[n / 2]) / 2.0
+
+    static def main():
+        print(Main.median([92, 58, 40, 77]))
+        print(Main.median([71, 88, 52]))
+</textarea></details></li>
+</ol></section>
+
+<section class="recap"><h2>What you practised</h2><ul>
+<li>Splitting responsibilities: <code>Student</code> knows about marks, <code>Gradebook</code> organises students.</li>
+<li>Private maps and sets behind small public methods.</li>
+<li>Sorting objects with a two-level <code>compareTo</code> (average, then name).</li>
+<li>Counting with a map and drawing a histogram.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

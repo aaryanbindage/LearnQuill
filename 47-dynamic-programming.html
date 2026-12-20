@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dynamic programming</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="47-dynamic-programming">
+<main><article>
+<h1>Dynamic programming</h1>
+<p class="lede">Some recursive solutions are correct but hopelessly slow, because they solve the same small problem again and again. Dynamic programming fixes that with a simple idea: remember answers you've already worked out. It turns exponential algorithms into fast ones, and it's behind spell checkers, route planners, DNA comparison and the diff tool that shows changes in your code.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Spot overlapping subproblems in a recursive solution.</li>
+<li>Speed it up with memoisation (top-down).</li>
+<li>Rewrite it as a table filled in order (bottom-up).</li>
+<li>Solve coin change, longest common subsequence, edit distance and knapsack.</li>
+</ul><p class="time">About 80 minutes.</p></section>
+
+<h2>The problem with naive recursion</h2>
+<p>Here's Fibonacci from lesson 7, counting how many calls it makes:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Counter:
+    calls: int
+
+class Fib:
+    static def slow(n: int, c: Counter) -> int:
+        c.calls += 1
+        if n < 2:
+            return n
+        return Fib.slow(n - 1, c) + Fib.slow(n - 2, c)
+
+class Main:
+    static def main():
+        for n in [10, 20, 25]:
+            c = new Counter()
+            print("fib(" + str(n) + ") =", Fib.slow(n, c), "using", c.calls, "calls")
+</textarea>
+<p><code>fib(25)</code> takes nearly 250,000 calls to compute a number from just 25 different subproblems. <code>fib(5)</code> alone is recomputed thousands of times. The work roughly doubles with each step of n: O(2ⁿ).</p>
+<pre>                fib(5)
+              /        \
+         fib(4)         fib(3)       ← fib(3) computed twice already
+         /    \         /    \
+    fib(3)  fib(2)  fib(2) fib(1)     ← and fib(2) three times</pre>
+
+<h2>Memoisation: remember answers</h2>
+<p>Keep a map from input to answer. Before computing, check the map; after computing, store the result. Each subproblem is now solved once:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Fib:
+    memo: Map[int, int]
+    calls: int
+    def init(self):
+        self.memo = new Map[int, int]()
+
+    def fib(self, n: int) -> int:
+        self.calls += 1
+        if n < 2:
+            return n
+        if self.memo.has(n):
+            return self.memo[n]
+        r = self.fib(n - 1) + self.fib(n - 2)
+        self.memo[n] = r
+        return r
+
+class Main:
+    static def main():
+        f = new Fib()
+        print("fib(90) =", f.fib(90), "using", f.calls, "calls")
+</textarea>
+<p>From a quarter of a million calls for fib(25) to 179 calls for fib(90). That's dynamic programming in one line of extra logic.</p>
+
+<h2>Bottom-up: fill a table</h2>
+<p>Alternatively, solve the small problems first and build up, with no recursion at all. Often you only need the last few entries, so the memory shrinks to O(1):</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def fib(n: int) -> int:
+        a = 0
+        b = 1
+        for i in range(n):
+            t = a + b
+            a = b
+            b = t
+        return a
+
+    static def main():
+        print(Main.fib(90))
+</textarea>
+<table>
+<tr><th></th><th>Top-down (memoisation)</th><th>Bottom-up (tabulation)</th></tr>
+<tr><td>Style</td><td>the recursive solution plus a cache</td><td>loops that fill a table in order</td></tr>
+<tr><td>Solves</td><td>only the subproblems actually needed</td><td>every subproblem</td></tr>
+<tr><td>Risk</td><td>deep recursion</td><td>working out the right fill order</td></tr>
+</table>
+
+<h2>The recipe</h2>
+<ol>
+<li><strong>Define the subproblem</strong> in words: “best(i) is the answer for the first i items”.</li>
+<li><strong>Write the recurrence</strong>: how best(i) follows from smaller ones.</li>
+<li><strong>Base cases</strong>.</li>
+<li><strong>Fill order</strong> (bottom-up) or memoise (top-down).</li>
+<li>Read the answer from the table, and if needed, walk back through it to recover the choices.</li>
+</ol>
+
+<h2>Coin change</h2>
+<p>What's the fewest coins that make an amount? Greedy “take the biggest coin first” fails for coins like [1, 3, 4] and amount 6 (greedy: 4+1+1; best: 3+3). DP gets it right. Subproblem: <code>best[a]</code> = fewest coins for amount a. Recurrence: try each coin c as the last coin: <code>best[a] = 1 + min(best[a - c])</code>.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Coins:
+    static def fewest(coins: List[int], amount: int) -> int:
+        big = amount + 1
+        best = new Array[int](amount + 1)
+        last = new Array[int](amount + 1)
+        for a in range(1, amount + 1):
+            best[a] = big
+            for c in coins:
+                if c <= a and best[a - c] + 1 < best[a]:
+                    best[a] = best[a - c] + 1
+                    last[a] = c
+        if best[amount] >= big:
+            return -1
+        used = new List[str]()                 # walk back to see which coins
+        a = amount
+        while a > 0:
+            used.add(str(last[a]))
+            a -= last[a]
+        print("  ", amount, "=", " + ".join(used))
+        return best[amount]
+
+class Main:
+    static def main():
+        print(Coins.fewest([1, 3, 4], 6))
+        print(Coins.fewest([1, 5, 10, 25], 63))
+        print(Coins.fewest([5, 10], 3))
+</textarea>
+<p>Storing <code>last[a]</code>, the coin chosen at each amount, lets us reconstruct the actual answer, not just its size. That walk-back trick works for every DP.</p>
+
+<div class="quiz"><p>What's the cost of the coin change DP for amount A with k coin types?</p>
+<button>O(2^A)</button><button data-correct>O(A × k)</button><button>O(A + k)</button>
+<p class="why">There are A subproblems, and each tries k coins.</p></div>
+
+<h2>Longest common subsequence</h2>
+<p>How similar are two strings? A <dfn>subsequence</dfn> keeps characters in order but may skip some. The longest common subsequence of “QUILLING” and “QUILTING” is “QUILING”. This is what <code>diff</code> tools compute to show which lines changed.</p>
+<p>Subproblem: <code>L[i][j]</code> = LCS length of the first i characters of a and the first j of b. If those last characters match, it's <code>L[i-1][j-1] + 1</code>; otherwise the better of dropping one character from either string.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Lcs:
+    static def lcs(a: str, b: str) -> str:
+        n = a.length()
+        m = b.length()
+        w = m + 1
+        L = new Array[int]((n + 1) * w)              # a 2D table in one array
+        for i in range(1, n + 1):
+            for j in range(1, m + 1):
+                if a.charAt(i - 1) == b.charAt(j - 1):
+                    L[i * w + j] = L[(i - 1) * w + j - 1] + 1
+                else:
+                    L[i * w + j] = L[(i - 1) * w + j].max(L[i * w + j - 1])
+        out = ""                                      # walk back from the corner
+        i = n
+        j = m
+        while i > 0 and j > 0:
+            if a.charAt(i - 1) == b.charAt(j - 1):
+                out = a.charAt(i - 1) + out
+                i -= 1
+                j -= 1
+            elif L[(i - 1) * w + j] >= L[i * w + j - 1]:
+                i -= 1
+            else:
+                j -= 1
+        return out
+
+class Main:
+    static def main():
+        print(Lcs.lcs("QUILLING", "QUILTING"))
+        print(Lcs.lcs("dynamic", "programming"))
+        print(Lcs.lcs("AGGTAB", "GXTXAYB"))
+</textarea>
+
+<h2>Edit distance</h2>
+<p>How many single-character insertions, deletions or replacements turn one word into another? That's the <dfn>Levenshtein distance</dfn>, and spell checkers use it to suggest corrections.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Edit:
+    static def distance(a: str, b: str) -> int:
+        n = a.length()
+        m = b.length()
+        prev = new Array[int](m + 1)       # only the previous row is needed
+        for j in range(m + 1):
+            prev[j] = j
+        for i in range(1, n + 1):
+            cur = new Array[int](m + 1)
+            cur[0] = i
+            for j in range(1, m + 1):
+                cost = 1
+                if a.charAt(i - 1) == b.charAt(j - 1):
+                    cost = 0
+                cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost)
+            prev = cur
+        return prev[m]
+
+class Main:
+    static def main():
+        words = ["quill", "quilt", "quiet", "quit", "guild", "squall", "skill"]
+        typo = "qill"
+        print("did you mean:")
+        for w in words:
+            d = Edit.distance(typo, w)
+            if d <= 1:
+                print("  " + w, "(distance", str(d) + ")")
+        print("kitten -> sitting:", Edit.distance("kitten", "sitting"))
+</textarea>
+<p>Each row only depends on the one above, so we keep two rows instead of the whole table: O(m) memory instead of O(n × m).</p>
+
+<h2>The 0/1 knapsack</h2>
+<p>A bag holds weight W. Each item has a weight and a value, and you can take each at most once. What's the most value you can carry? <code>best[w]</code> = the best value with capacity w using the items considered so far. For each item, either skip it or take it: <code>best[w] = max(best[w], best[w - weight] + value)</code>. Looping w downwards makes sure each item is used only once.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        names = ["tent", "stove", "camera", "books", "food", "laptop"]
+        weights = [5, 3, 2, 4, 3, 2]
+        values = [60, 40, 50, 20, 45, 70]
+        cap = 10
+        best = new Array[int](cap + 1)
+        for i in range(names.size()):
+            w = cap
+            while w >= weights[i]:
+                best[w] = best[w].max(best[w - weights[i]] + values[i])
+                w -= 1
+        print("best value in a bag of", cap, "kg:", best[cap])
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>A fuzzy subproblem definition. Write it down in a sentence before coding.</li>
+<li>Filling the table in an order where an entry is used before it's computed.</li>
+<li>Off-by-one between “first i characters” (table index) and “character i” (string index).</li>
+<li>Looping upwards in 0/1 knapsack, which lets an item be used twice.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Count the ways to climb n stairs taking 1 or 2 steps at a time.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def ways(n: int) -> int:
+        w = new Array[int](n + 2)
+        w[0] = 1
+        w[1] = 1
+        for i in range(2, n + 1):
+            w[i] = w[i - 1] + w[i - 2]
+        return w[n]
+
+    static def main():
+        for n in [1, 2, 3, 10, 40]:
+            print(n, "stairs:", Main.ways(n), "ways")
+</textarea>
+<p>It's Fibonacci again: the last step was either 1 (from n − 1) or 2 (from n − 2).</p></details></li>
+<li><p>Find the longest increasing subsequence length of [10, 9, 2, 5, 3, 7, 101, 18]. (<code>lis[i]</code> = longest ending at i.)</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        xs = [10, 9, 2, 5, 3, 7, 101, 18]
+        lis = new Array[int](xs.size())
+        best = 0
+        for i in range(xs.size()):
+            lis[i] = 1
+            for j in range(i):
+                if xs[j] < xs[i]:
+                    lis[i] = lis[i].max(lis[j] + 1)
+            best = best.max(lis[i])
+        print(best)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What two properties make a problem suitable for DP?</summary><p>Overlapping subproblems (the same ones recur) and optimal substructure (the best answer is built from best answers to subproblems).</p></details>
+<details><summary>How do you recover the actual solution, not just its value?</summary><p>Record the choice made at each entry and walk back through the table.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>DP = recursion without repeated work: memoise, or fill a table bottom-up.</li>
+<li>Define the subproblem, write the recurrence, set base cases, choose an order.</li>
+<li>Classics: coin change, LCS (diff), edit distance (spell check), knapsack.</li>
+<li>Keep only the rows you need to save memory.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Creational patterns: factory, builder, singleton</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="52-creational">
+<main><article>
+<h1>Creational patterns: factory, builder, singleton</h1>
+<p class="lede">Design patterns are named, well-tested solutions to problems that keep coming up. Knowing them gives you a vocabulary (“use a factory here”) and saves you reinventing them badly. This lesson covers patterns about creating objects: hiding which class gets made, building complicated objects step by step, and making sure there's only one of something.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Use static factory methods and named constructors.</li>
+<li>Choose a class at run time with a factory.</li>
+<li>Build complex objects readably with a builder.</li>
+<li>Write a singleton with a private <code>init</code>, and know when not to.</li>
+<li>Reuse objects with an object pool.</li>
+</ul><p class="time">About 55 minutes.</p></section>
+
+<h2>Static factory methods</h2>
+<p>Quill has one <code>init</code> per class and no overloading. When there are several sensible ways to create an object, give each a named static method. The names document intent far better than a row of arguments:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Color:
+    r: int
+    g: int
+    b: int
+    private def init(self, r: int, g: int, b: int):
+        self.r = r.clamp(0, 255)
+        self.g = g.clamp(0, 255)
+        self.b = b.clamp(0, 255)
+
+    static def rgb(r: int, g: int, b: int) -> Color:
+        return new Color(r, g, b)
+
+    static def gray(level: int) -> Color:
+        return new Color(level, level, level)
+
+    static def hex(code: int) -> Color:
+        return new Color((code >> 16) & 0xFF, (code >> 8) & 0xFF, code & 0xFF)
+
+    def toString(self) -> str:
+        return "rgb(" + str(self.r) + ", " + str(self.g) + ", " + str(self.b) + ")"
+
+class Main:
+    static def main():
+        print(Color.rgb(255, 128, 0))
+        print(Color.gray(200))
+        print(Color.hex(0x336699))
+</textarea>
+<p>The <code>private def init</code> means outside code <em>must</em> use the factories, so validation (the clamping) can't be bypassed.</p>
+
+<h2>Factory: choosing the class</h2>
+<p>Sometimes the caller shouldn't need to know which class to create, for example when it depends on data read from a file. A factory takes a description and returns the right object behind an interface:</p>
+<textarea class="code" data-lang="quill" data-run>
+interface Shape:
+    def area(self) -> float
+    def name(self) -> str
+
+class Circle < Shape:
+    r: float
+    def init(self, r: float):
+        self.r = r
+    def area(self) -> float:
+        return 3.14159 * self.r * self.r
+    def name(self) -> str:
+        return "circle"
+
+class Rect < Shape:
+    w: float
+    h: float
+    def init(self, w: float, h: float):
+        self.w = w
+        self.h = h
+    def area(self) -> float:
+        return self.w * self.h
+    def name(self) -> str:
+        return "rectangle"
+
+class ShapeFactory:
+    static def parse(line: str) -> Shape:
+        p = line.split(" ")
+        if p[0] == "circle" and p.size() == 2:
+            return new Circle(p[1].toFloat())
+        if p[0] == "rect" and p.size() == 3:
+            return new Rect(p[1].toFloat(), p[2].toFloat())
+        throw new Error("can't make a shape from '" + line + "'")
+
+class Main:
+    static def main():
+        for line in ["circle 2", "rect 3 4", "triangle 1 2 3"]:
+            try:
+                s = ShapeFactory.parse(line)
+                print(s.name(), "with area", s.area())
+            catch Error as e:
+                print(e.message)
+</textarea>
+<p>Adding a <code>Triangle</code> changes only the factory; every caller keeps working with <code>Shape</code>. This is how file loaders, plug-in systems and network message decoders work.</p>
+
+<h2>Builder</h2>
+<p>An object with many optional settings leads to constructors like <code>new Request("GET", url, null, 30, true, false, null)</code>. Which <code>true</code> was which? A builder sets one thing per method and returns itself, so calls chain readably. <code>build()</code> validates and creates the final object.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Request:
+    method: str
+    url: str
+    headers: Map[str, str]
+    body: str
+    timeout: int
+
+    def describe(self) -> str:
+        s = self.method + " " + self.url + " (timeout " + str(self.timeout) + "s)"
+        ks = self.headers.keys()
+        ks.sort()
+        for k in ks:
+            s += "\n  " + k + ": " + self.headers[k]
+        if self.body != null:
+            s += "\n  body: " + self.body
+        return s
+
+class RequestBuilder:
+    private r: Request
+    def init(self, url: str):
+        self.r = new Request()
+        self.r.method = "GET"
+        self.r.url = url
+        self.r.headers = new Map[str, str]()
+        self.r.timeout = 30
+
+    def post(self, body: str) -> RequestBuilder:
+        self.r.method = "POST"
+        self.r.body = body
+        return self
+
+    def header(self, k: str, v: str) -> RequestBuilder:
+        self.r.headers[k] = v
+        return self
+
+    def timeout(self, s: int) -> RequestBuilder:
+        self.r.timeout = s
+        return self
+
+    def build(self) -> Request:
+        if not self.r.url.startsWith("http"):
+            throw new Error("bad url: " + self.r.url)
+        return self.r
+
+class Main:
+    static def main():
+        a = new RequestBuilder("https://example.com/items").build()
+        print(a.describe())
+        b = new RequestBuilder("https://example.com/items").post("{\"name\": \"quill\"}").header("Content-Type", "application/json").header("Accept", "application/json").timeout(5).build()
+        print(b.describe())
+</textarea>
+<p>Each method returns <code>self</code>, which is what lets the calls chain. Builders are common for HTTP requests, SQL queries, UI layouts and test data.</p>
+
+<div class="quiz"><p>What's the main benefit of a builder over a constructor with seven parameters?</p>
+<button>It's faster</button><button data-correct>Each setting is named at the call site, and optional ones can be left out</button><button>It uses less memory</button>
+<p class="why">Readability and optional settings. The cost is an extra class.</p></div>
+
+<h2>Singleton</h2>
+<p>A singleton is a class with exactly one instance that everyone shares, such as a configuration or a log. In Quill, a private <code>init</code> stops anyone else calling <code>new</code>. Quill has no static fields, so the one instance is held by a tiny holder object created once and passed around, or (as here) created by a factory that the program calls once at start-up:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Config:
+    values: Map[str, str]
+    private def init(self):
+        self.values = new Map[str, str]()
+
+    static def load(text: str) -> Config:
+        c = new Config()
+        for line in text.lines():
+            p = line.split("=")
+            if p.size() == 2:
+                c.values[p[0].trim()] = p[1].trim()
+        return c
+
+    def get(self, k: str, fallback: str) -> str:
+        return self.values.getOr(k, fallback)
+
+class Game:
+    cfg: Config
+    def init(self, cfg: Config):
+        self.cfg = cfg
+    def start(self):
+        print("starting at difficulty", self.cfg.get("difficulty", "normal"), "with sound", self.cfg.get("sound", "on"))
+
+class Main:
+    static def main():
+        cfg = Config.load("difficulty = hard\nname = Ada")
+        new Game(cfg).start()
+</textarea>
+<div class="callout warn"><span class="label">Singletons are often a trap</span><p>A global object that anything can reach is a hidden dependency: it makes code hard to test (you can't swap in a fake) and hard to reason about (anything might change it). Notice the example above doesn't actually reach for a global: it creates one <code>Config</code> and <em>passes it in</em>, which is dependency injection from lesson 51. That gives the “only one” benefit without the global.</p></div>
+
+<h2>Object pool</h2>
+<p>Creating and freeing objects costs time. A game firing thousands of bullets per second can keep a pool of spare objects and reuse them:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Bullet:
+    x: int
+    y: int
+    active: bool
+
+class BulletPool:
+    free: List[Bullet]
+    created: int
+    def init(self):
+        self.free = new List[Bullet]()
+    def get(self, x: int, y: int) -> Bullet:
+        b: Bullet = null
+        if self.free.isEmpty():
+            b = new Bullet()
+            self.created += 1
+        else:
+            b = self.free.pop()
+        b.x = x
+        b.y = y
+        b.active = true
+        return b
+    def release(self, b: Bullet):
+        b.active = false
+        self.free.add(b)
+
+class Main:
+    static def main():
+        pool = new BulletPool()
+        live = new List[Bullet]()
+        for frame in range(1000):
+            live.add(pool.get(frame, 0))
+            if live.size() > 20:                  # oldest bullet leaves the screen
+                pool.release(live.removeAt(0))
+        print("bullets fired: 1000, objects created:", pool.created)
+</textarea>
+<p>Quill frees objects immediately and cheaply, so pools are rarely needed. Measure before using one.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Patterns for their own sake: a factory for a class with one way to be made is noise.</li>
+<li>Forgetting validation in <code>build()</code>, so half-configured objects escape.</li>
+<li>Forgetting to reset every field of a pooled object before reuse.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add a <code>Color.parse(s)</code> factory that accepts <code>"#336699"</code> or <code>"gray 100"</code>.</p></li>
+<li><p>Write a <code>PizzaBuilder</code> with <code>size</code>, <code>topping</code> (repeatable) and <code>extraCheese</code>, whose <code>build()</code> refuses more than 5 toppings.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Pizza:
+    size: str
+    toppings: List[str]
+    cheese: bool
+    def toString(self) -> str:
+        s = self.size + " pizza with " + ", ".join(self.toppings)
+        if self.cheese:
+            s += " and extra cheese"
+        return s
+
+class PizzaBuilder:
+    p: Pizza
+    def init(self):
+        self.p = new Pizza()
+        self.p.size = "medium"
+        self.p.toppings = new List[str]()
+    def size(self, s: str) -> PizzaBuilder:
+        self.p.size = s
+        return self
+    def topping(self, t: str) -> PizzaBuilder:
+        self.p.toppings.add(t)
+        return self
+    def extraCheese(self) -> PizzaBuilder:
+        self.p.cheese = true
+        return self
+    def build(self) -> Pizza:
+        if self.p.toppings.size() > 5:
+            throw new Error("too many toppings")
+        return self.p
+
+class Main:
+    static def main():
+        print(new PizzaBuilder().size("large").topping("mushroom").topping("olive").extraCheese().build())
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why make <code>init</code> private with static factories?</summary><p>To force creation through named, validated paths.</p></details>
+<details><summary>What does a builder's setter return, and why?</summary><p><code>self</code>, so calls can be chained.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Static factories give names to different ways of creating an object.</li>
+<li>A factory picks the concrete class behind an interface.</li>
+<li>Builders make many-option objects readable and validated.</li>
+<li>Singletons and pools solve real problems but have costs; prefer passing objects in.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

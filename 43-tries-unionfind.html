@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tries and union-find</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="43-tries-unionfind">
+<main><article>
+<h1>Tries and union-find</h1>
+<p class="lede">Two more structures, each built for one job and brilliant at it. A <dfn>trie</dfn> stores words so you can find every word starting with “qui” instantly: that's autocomplete. <dfn>Union-find</dfn> tracks which items belong to the same group as groups merge, in almost constant time: that's how networks, image tools and maze generators decide what's connected.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Build a trie with insert, lookup and prefix search.</li>
+<li>Use it for autocomplete and counting.</li>
+<li>Build union-find with path compression and union by size.</li>
+<li>Use union-find to group items and detect cycles.</li>
+</ul><p class="time">About 55 minutes.</p></section>
+
+<h2>Tries</h2>
+<p>A trie (from re<em>trie</em>val, usually said “try”) is a tree where each edge is a letter. A word is a path from the root; a flag marks nodes where a word ends. Words that share a prefix share a path:</p>
+<pre>  (root)
+   └─ c
+      ├─ a
+      │  ├─ r ●          car
+      │  │  └─ t ●       cart
+      │  └─ t ●          cat
+      └─ o
+         └─ w ●          cow          ● = a word ends here</pre>
+<p>Looking up a word of length k takes k steps, however many words are stored. And finding all words with a prefix means walking to the prefix's node, then collecting everything below it.</p>
+<textarea class="code" data-lang="quill" data-module="trie.ql">
+class TrieNode:
+    children: Map[str, TrieNode]
+    isWord: bool
+    count: int                       # how many words pass through here
+    def init(self):
+        self.children = new Map[str, TrieNode]()
+
+class Trie:
+    root: TrieNode
+    def init(self):
+        self.root = new TrieNode()
+
+    def insert(self, word: str):
+        n = self.root
+        for i in range(word.length()):
+            c = word.charAt(i)
+            if not n.children.has(c):
+                n.children[c] = new TrieNode()
+            n = n.children[c]
+            n.count += 1
+        n.isWord = true
+
+    private def find(self, prefix: str) -> TrieNode:
+        n = self.root
+        for i in range(prefix.length()):
+            c = prefix.charAt(i)
+            if not n.children.has(c):
+                return null
+            n = n.children[c]
+        return n
+
+    def contains(self, word: str) -> bool:
+        n = self.find(word)
+        return n != null and n.isWord
+
+    def countPrefix(self, prefix: str) -> int:
+        n = self.find(prefix)
+        if n == null:
+            return 0
+        return n.count
+
+    def complete(self, prefix: str) -> List[str]:
+        out = new List[str]()
+        n = self.find(prefix)
+        if n != null:
+            self.collect(n, prefix, out)
+        out.sort()
+        return out
+
+    private def collect(self, n: TrieNode, sofar: str, out: List[str]):
+        if n.isWord:
+            out.add(sofar)
+        for c, child in n.children:
+            self.collect(child, sofar + c, out)
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring trie
+
+class Main:
+    static def main():
+        t = new Trie()
+        for w in ["quill", "quilt", "quit", "quiet", "quick", "queue", "quote", "python", "pyramid"]:
+            t.insert(w)
+        print("contains quit?", t.contains("quit"), " qui?", t.contains("qui"))
+        print("words starting qui:", t.countPrefix("qui"))
+        print("complete 'qui':", ", ".join(t.complete("qui")))
+        print("complete 'py': ", ", ".join(t.complete("py")))
+        print("complete 'z':  ", t.complete("z").size(), "matches")
+</textarea>
+<p><code>contains("qui")</code> is false even though the path exists, because no word <em>ends</em> there. That's what the <code>isWord</code> flag is for.</p>
+
+<h3>Autocomplete with input</h3>
+<textarea class="code" data-lang="quill" data-run data-stdin="pri\nst\nwh">
+bring trie
+bring std.console
+
+class Main:
+    static def main():
+        t = new Trie()
+        for w in "print private protected static str string super while weak where width".split(" "):
+            t.insert(w)
+        line = Console.ask("type a prefix: ")
+        while line != null:
+            print(line, "->", ", ".join(t.complete(line.trim())))
+            line = Console.ask("type a prefix: ")
+</textarea>
+<p>Code editors, search boxes, spell checkers and IP routing tables all use tries or close relatives.</p>
+
+<div class="quiz"><p>A trie holds 100,000 words. Roughly how many steps does it take to check whether “quill” is one of them?</p>
+<button>About 17 (log₂ of 100,000)</button><button data-correct>5, one per letter</button><button>100,000</button>
+<p class="why">A trie lookup follows one edge per character, independent of how many words are stored.</p></div>
+
+<h2>Union-find</h2>
+<p>Imagine a network where cables are added one at a time, and you keep asking “are computers A and B connected yet?”. Running a graph search each time would be slow. <dfn>Union-find</dfn> (also called a <dfn>disjoint-set</dfn>) answers it almost instantly.</p>
+<p>Each item points to a parent; following parents leads to the group's <dfn>root</dfn>, its representative. Two items are in the same group exactly when they have the same root.</p>
+<ul>
+<li><code>find(x)</code>: follow parents to the root.</li>
+<li><code>union(a, b)</code>: find both roots, and point one at the other.</li>
+</ul>
+<p>Two tricks make it nearly O(1): <dfn>path compression</dfn> (after finding a root, point everything on the path straight at it) and <dfn>union by size</dfn> (hang the smaller tree under the larger one, so trees stay flat).</p>
+<textarea class="code" data-lang="quill" data-module="unionfind.ql">
+class UnionFind:
+    parent: Array[int]
+    size: Array[int]
+    groups: int
+
+    def init(self, n: int):
+        self.parent = new Array[int](n)
+        self.size = new Array[int](n)
+        for i in range(n):
+            self.parent[i] = i              # everyone starts as their own root
+            self.size[i] = 1
+        self.groups = n
+
+    def find(self, x: int) -> int:
+        root = x
+        while self.parent[root] != root:
+            root = self.parent[root]
+        while self.parent[x] != root:       # path compression
+            nxt = self.parent[x]
+            self.parent[x] = root
+            x = nxt
+        return root
+
+    def union(self, a: int, b: int) -> bool:
+        ra = self.find(a)
+        rb = self.find(b)
+        if ra == rb:
+            return false                    # already together
+        if self.size[ra] < self.size[rb]:   # union by size
+            t = ra
+            ra = rb
+            rb = t
+        self.parent[rb] = ra
+        self.size[ra] += self.size[rb]
+        self.groups -= 1
+        return true
+
+    def connected(self, a: int, b: int) -> bool:
+        return self.find(a) == self.find(b)
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring unionfind
+
+class Main:
+    static def main():
+        names = ["ann", "bo", "cy", "di", "ed", "fay"]
+        uf = new UnionFind(names.size())
+        print("groups at start:", uf.groups)
+        uf.union(0, 1)            # ann - bo
+        uf.union(2, 3)            # cy - di
+        uf.union(1, 3)            # bo - di joins the two groups
+        print("groups now:", uf.groups)
+        print("ann and cy connected?", uf.connected(0, 2))
+        print("ann and fay connected?", uf.connected(0, 5))
+        print("union ann-di again changes anything?", uf.union(0, 3))
+</textarea>
+
+<h3>Detecting cycles, and building a maze</h3>
+<p>If <code>union(a, b)</code> returns false, a and b were already connected, so adding the edge would make a cycle. That's the core of <dfn>Kruskal's algorithm</dfn> for minimum spanning trees, and of a lovely maze generator: start with a grid of walled cells, knock down random walls between cells that aren't yet connected, and stop when everything is connected. The result is a <em>perfect</em> maze, with exactly one path between any two cells.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring unionfind
+bring std.random
+
+class Main:
+    static def main():
+        w = 12
+        h = 6
+        r = new Random(11)
+        right = new Array[bool](w * h)    # wall to the right of cell i still standing?
+        down = new Array[bool](w * h)     # wall below cell i still standing?
+        walls = new List[int]()           # encoded as cell * 2 + (0 = right, 1 = down)
+        for i in range(w * h):
+            right[i] = true
+            down[i] = true
+            if i % w < w - 1:
+                walls.add(i * 2)
+            if i / w < h - 1:
+                walls.add(i * 2 + 1)
+        i = walls.size() - 1              # shuffle the walls
+        while i > 0:
+            j = r.nextInt(i + 1)
+            t = walls[i]
+            walls[i] = walls[j]
+            walls[j] = t
+            i -= 1
+        uf = new UnionFind(w * h)
+        for wall in walls:
+            cell = wall / 2
+            other = cell + 1
+            if wall % 2 == 1:
+                other = cell + w
+            if uf.union(cell, other):     # not yet connected: knock it down
+                if wall % 2 == 0:
+                    right[cell] = false
+                else:
+                    down[cell] = false
+        print("+" + "--+".repeat(w))
+        for y in range(h):
+            row = "|"
+            bottom = "+"
+            for x in range(w):
+                c = y * w + x
+                row += "  "
+                if right[c]:
+                    row += "|"
+                else:
+                    row += " "
+                if down[c]:
+                    bottom += "--+"
+                else:
+                    bottom += "  +"
+            print(row)
+            print(bottom)
+        print("groups left:", uf.groups)
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Forgetting <code>isWord</code> in a trie, so prefixes count as words.</li>
+<li>Comparing <code>parent[a] == parent[b]</code> instead of <code>find(a) == find(b)</code> in union-find.</li>
+<li>Skipping union by size and path compression: trees can become long chains, and operations O(n).</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add <code>longestCommonPrefix()</code> to the trie: walk from the root while there's exactly one child and no word ends.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring trie
+
+class Main:
+    static def lcp(t: Trie) -> str:
+        n = t.root
+        out = ""
+        while n.children.size() == 1 and not n.isWord:
+            for c, child in n.children:
+                out += c
+                n = child
+        return out
+
+    static def main():
+        t = new Trie()
+        for w in ["interstellar", "internet", "interval", "internal"]:
+            t.insert(w)
+        print(Main.lcp(t))
+</textarea></details></li>
+<li><p>Given friendships between 8 people as pairs, use union-find to print the size of the largest friend group.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring unionfind
+
+class Main:
+    static def main():
+        uf = new UnionFind(8)
+        for p in [[0, 1], [1, 2], [3, 4], [5, 6], [6, 7], [7, 5], [2, 0]]:
+            uf.union(p[0], p[1])
+        best = 0
+        for i in range(8):
+            if uf.find(i) == i:
+                best = best.max(uf.size[i])
+        print("largest group:", best, "- groups:", uf.groups)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does a trie lookup's cost depend on?</summary><p>The length of the word, not the number of words stored.</p></details>
+<details><summary>How do you tell whether two items are in the same union-find group?</summary><p>Compare their roots: <code>find(a) == find(b)</code>.</p></details>
+<details><summary>What do path compression and union by size achieve?</summary><p>They keep trees almost flat, making operations nearly constant time.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>A trie stores strings by shared prefixes: lookup in O(word length), prefix search for free.</li>
+<li>Union-find tracks merging groups with <code>find</code> and <code>union</code>.</li>
+<li>Path compression and union by size make union-find nearly O(1).</li>
+<li>Union-find detects cycles; that powers Kruskal's algorithm and maze generation.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

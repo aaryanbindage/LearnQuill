@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Learn Quill</title>
+<meta name="description" content="An interactive course in Quill, a small statically typed language with Python-style syntax that compiles to native code. Every example runs in your browser.">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-page="home">
+<main style="padding:0">
+  <section class="hero">
+    <div class="chips"><span class="chip" id="count">From zero</span><span class="chip quiet">Free and open source</span></div>
+    <h1>Learn Quill, from your first line to your own kernel.</h1>
+    <p>Quill is a small, statically typed, class-based language with Python-style syntax. It compiles through LLVM to fast native programs, and even to bare metal. This course starts from nothing: no programming experience needed. Every example is a live editor. Press Run and the <em>real</em> Quill compiler turns your code into LLVM IR, right here in your browser, and runs it.</p>
+    <p>81 lessons and 6 projects take you from your first program through classes, memory and threads, data structures and algorithms, software design, building your own programming language, websites and desktop apps, to performance, concurrency and a final capstone.</p>
+<pre class="demo"><code><span class="tk-k">class</span> <span class="tk-t">Main</span>:
+    <span class="tk-k">static</span> <span class="tk-k">def</span> main():
+        <span class="tk-k">for</span> i <span class="tk-k">in</span> range(<span class="tk-n">1</span>, <span class="tk-n">4</span>):
+            print(<span class="tk-s">"Hello, Quill!"</span>, i)</code></pre>
+    <div id="hero-progress"></div>
+  </section>
+  <div class="parts" id="parts"></div>
+</main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

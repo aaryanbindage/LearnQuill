@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>String algorithms</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="50-string-algorithms">
+<main><article>
+<h1>String algorithms</h1>
+<p class="lede">Text is everywhere: documents, logs, source code, DNA. Searching it, comparing it and transforming it efficiently has its own toolbox. In this lesson you'll write the algorithms behind “find in page”, plagiarism checkers, palindromes, anagram finders and simple compression.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Use two pointers and frequency counts on strings.</li>
+<li>Build strings efficiently with a list and <code>join</code>.</li>
+<li>Find a pattern with naive search, then with Rabin–Karp rolling hashes and KMP.</li>
+<li>Compress text with run-length encoding.</li>
+</ul><p class="time">About 65 minutes.</p></section>
+
+<h2>Building strings efficiently</h2>
+<p>Strings are immutable, so <code>s += "x"</code> copies the whole string each time. In a loop, that's O(n²) characters copied. Collect pieces in a list and <code>join</code> them once instead:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        n = 3000
+        copied = 0
+        s = ""
+        for i in range(n):
+            s += "x"
+            copied += s.length()             # each += copies the whole string
+        parts = new List[str]()
+        for i in range(n):
+            parts.add("x")
+        t = "".join(parts)
+        print(s.length(), t.length(), s == t)
+        print("characters copied with +=:", copied, " with join: about", n)
+</textarea>
+
+<h2>Two pointers: palindromes</h2>
+<p>A palindrome reads the same both ways. Walk one pointer from each end towards the middle, skipping anything that isn't a letter:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Text2:
+    static def isLetter(c: str) -> bool:
+        b = c.byteAt(0)
+        return (b >= 97 and b <= 122) or (b >= 65 and b <= 90)
+
+    static def palindrome(s: str) -> bool:
+        t = s.lower()
+        i = 0
+        j = t.length() - 1
+        while i < j:
+            if not Text2.isLetter(t.charAt(i)):
+                i += 1
+            elif not Text2.isLetter(t.charAt(j)):
+                j -= 1
+            elif t.charAt(i) != t.charAt(j):
+                return false
+            else:
+                i += 1
+                j -= 1
+        return true
+
+class Main:
+    static def main():
+        for s in ["racecar", "A man, a plan, a canal: Panama!", "quill", "Was it a car or a cat I saw?"]:
+            print(Text2.palindrome(s), "-", s)
+</textarea>
+
+<h2>Frequency counts: anagrams</h2>
+<p>Two words are anagrams if they use the same letters equally often. Count letters in an array of 26, or sort the letters to get a signature. Grouping words by signature in a map finds all anagram families in O(n × k log k):</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def signature(w: str) -> str:
+        letters = w.split("")
+        letters.sort()
+        return "".join(letters)
+
+    static def main():
+        words = ["listen", "silent", "enlist", "google", "inlets", "banana", "tinsel", "elgoog", "stone", "tones", "notes", "onset"]
+        groups = new Map[str, List[str]]()
+        for w in words:
+            k = Main.signature(w)
+            if not groups.has(k):
+                groups[k] = new List[str]()
+            groups[k].add(w)
+        keys = groups.keys()
+        keys.sort()
+        for k in keys:
+            if groups[k].size() > 1:
+                print(", ".join(groups[k]))
+</textarea>
+
+<h2>Finding a pattern</h2>
+<p>The naive way: try every starting position and compare character by character. It's O(n × m) in the worst case, for text length n and pattern length m. Quill's <code>indexOf</code> does this job for you, but let's see what's inside.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Find:
+    static def naive(text: str, pat: str) -> List[int]:
+        out = new List[int]()
+        n = text.length()
+        m = pat.length()
+        for i in range(n - m + 1):
+            j = 0
+            while j < m and text.byteAt(i + j) == pat.byteAt(j):
+                j += 1
+            if j == m:
+                out.add(i)
+        return out
+
+class Main:
+    static def main():
+        text = "the cat sat on the mat with the other cat"
+        hits = Find.naive(text, "cat")
+        parts = new List[str]()
+        for h in hits:
+            parts.add(str(h))
+        print("'cat' at", " ".join(parts))
+        print("built-in indexOf:", text.indexOf("cat"), " count:", text.count("the"))
+</textarea>
+
+<h3>Rabin–Karp: rolling hashes</h3>
+<p>Instead of comparing characters at every position, compare a hash of the window with the hash of the pattern, and only check characters when hashes match. The trick is updating the window's hash in O(1) as it slides: remove the leftmost character's contribution and add the new one. That's a <dfn>rolling hash</dfn>.</p>
+<textarea class="code" data-lang="quill" data-run>
+class RabinKarp:
+    static def find(text: str, pat: str) -> List[int]:
+        out = new List[int]()
+        n = text.length()
+        m = pat.length()
+        if m > n:
+            return out
+        base = 256
+        mod = 1000000007
+        high = 1                                   # base^(m-1) % mod
+        for i in range(m - 1):
+            high = high * base % mod
+        hp = 0
+        hw = 0
+        for i in range(m):
+            hp = (hp * base + pat.byteAt(i)) % mod
+            hw = (hw * base + text.byteAt(i)) % mod
+        for i in range(n - m + 1):
+            if hp == hw and text.substring(i, i + m) == pat:
+                out.add(i)
+            if i + m < n:
+                hw = (hw - text.byteAt(i) * high % mod + mod) % mod     # drop the left char
+                hw = (hw * base + text.byteAt(i + m)) % mod             # add the right char
+        return out
+
+class Main:
+    static def main():
+        dna = "ACGTACGTTAGACGTACGAACGTAC"
+        hits = RabinKarp.find(dna, "ACGTAC")
+        parts = new List[str]()
+        for h in hits:
+            parts.add(str(h))
+        print("found at", " ".join(parts))
+</textarea>
+<p>Rabin–Karp shines when searching for many patterns at once (hash them all into a set), which is how plagiarism detectors compare documents.</p>
+
+<h3>KMP: never look back</h3>
+<p>When the naive search fails partway through a match, it starts again one position later and re-reads characters it has already seen. The <dfn>Knuth–Morris–Pratt</dfn> algorithm precomputes, for each prefix of the pattern, the longest proper prefix that's also a suffix. On a mismatch, it uses that table to jump ahead without moving backwards in the text. Total cost: O(n + m), guaranteed.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Kmp:
+    static def table(p: str) -> Array[int]:
+        fail = new Array[int](p.length())
+        k = 0
+        for i in range(1, p.length()):
+            while k > 0 and p.byteAt(i) != p.byteAt(k):
+                k = fail[k - 1]
+            if p.byteAt(i) == p.byteAt(k):
+                k += 1
+            fail[i] = k
+        return fail
+
+    static def search(text: str, p: str) -> List[int]:
+        out = new List[int]()
+        fail = Kmp.table(p)
+        k = 0
+        for i in range(text.length()):
+            while k > 0 and text.byteAt(i) != p.byteAt(k):
+                k = fail[k - 1]
+            if text.byteAt(i) == p.byteAt(k):
+                k += 1
+            if k == p.length():
+                out.add(i - k + 1)
+                k = fail[k - 1]
+        return out
+
+class Main:
+    static def main():
+        p = "ABABAC"
+        f = Kmp.table(p)
+        row = ""
+        for i in range(p.length()):
+            row += str(f[i]) + " "
+        print("failure table for", p, ":", row)
+        hits = Kmp.search("ABABABACABABAC", p)
+        parts = new List[str]()
+        for h in hits:
+            parts.add(str(h))
+        print("matches at", " ".join(parts))
+</textarea>
+
+<div class="quiz"><p>Why is <code>s += c</code> inside a loop of n iterations O(n²)?</p>
+<button>Because <code>+</code> is slow on all computers</button><button data-correct>Each concatenation copies the whole string built so far</button><button>It isn't; it's O(n)</button>
+<p class="why">Strings are immutable, so each <code>+</code> makes a new string of the full length: 1 + 2 + … + n characters copied.</p></div>
+
+<h2>Run-length encoding</h2>
+<p>The simplest compression: replace runs of the same character with a count and the character. <code>WWWWBBBW</code> becomes <code>4W3B1W</code>. It's great for images with large flat areas, and useless for ordinary text.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Rle:
+    static def encode(s: str) -> str:
+        parts = new List[str]()
+        i = 0
+        while i < s.length():
+            j = i
+            while j < s.length() and s.charAt(j) == s.charAt(i):
+                j += 1
+            parts.add(str(j - i) + s.charAt(i))
+            i = j
+        return "".join(parts)
+
+    static def decode(s: str) -> str:
+        parts = new List[str]()
+        n = 0
+        for i in range(s.length()):
+            c = s.charAt(i)
+            b = c.byteAt(0)
+            if b >= 48 and b <= 57:
+                n = n * 10 + (b - 48)
+            else:
+                parts.add(c.repeat(n))
+                n = 0
+        return "".join(parts)
+
+class Main:
+    static def main():
+        for s in ["WWWWWWWWWWWWBWWWWWWWWWWWWBBBWWWWWWWWWWWWWWWWWWWWWWWWBWWWWWWWWWWWWWW", "quill"]:
+            e = Rle.encode(s)
+            print(s.length(), "->", e.length(), ":", e)
+            print("round trip ok:", Rle.decode(e) == s)
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Building big strings with <code>+=</code> in a loop.</li>
+<li>Forgetting that <code>charAt</code> and <code>length</code> work on bytes, not letters, for non-ASCII text.</li>
+<li>Comparing hashes without checking the characters: different strings can share a hash.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Find the longest substring without repeating characters in “abcabcbb” using a sliding window and a map of last positions.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        s = "abcabcbb"
+        last = new Map[str, int]()
+        start = 0
+        best = 0
+        bestAt = 0
+        for i in range(s.length()):
+            c = s.charAt(i)
+            if last.has(c) and last[c] >= start:
+                start = last[c] + 1
+            last[c] = i
+            if i - start + 1 > best:
+                best = i - start + 1
+                bestAt = start
+        print(best, s.substring(bestAt, bestAt + best))
+</textarea></details></li>
+<li><p>Write <code>wordWrap(text, width)</code> that breaks text into lines of at most <code>width</code> characters without splitting words.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def wrap(text: str, width: int) -> List[str]:
+        lines = new List[str]()
+        cur = ""
+        for w in text.split(" "):
+            if cur.isEmpty():
+                cur = w
+            elif cur.length() + 1 + w.length() <= width:
+                cur += " " + w
+            else:
+                lines.add(cur)
+                cur = w
+        if not cur.isEmpty():
+            lines.add(cur)
+        return lines
+
+    static def main():
+        for line in Main.wrap("Quill compiles through LLVM to fast native programs, and even to bare metal kernels.", 24):
+            print("|" + line.padRight(24, " ") + "|")
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What makes a rolling hash fast?</summary><p>Sliding the window updates the hash in O(1) instead of rehashing all m characters.</p></details>
+<details><summary>What does KMP's failure table store?</summary><p>For each prefix of the pattern, the length of the longest proper prefix that's also a suffix.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Build strings with a list and <code>join</code>.</li>
+<li>Two pointers and frequency counts solve many text problems in O(n).</li>
+<li>Pattern search: naive O(nm), Rabin–Karp with rolling hashes, KMP in O(n + m).</li>
+<li>Run-length encoding compresses repeated runs.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cryptography, carefully</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="64-crypto">
+<main><article>
+<h1>Cryptography, carefully</h1>
+<p class="lede">Cryptography keeps messages secret, proves they weren't changed, and stores passwords safely. It's also the area where clever-looking home-made code fails most badly. You'll break some classic ciphers yourself, to see <em>why</em> they fail, and then learn to use Quill's <code>std.crypto</code> the right way.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Write and break the Caesar and Vigenère ciphers.</li>
+<li>See why XOR with a reused key leaks the message.</li>
+<li>Encrypt and authenticate data with <code>Crypto.seal</code> / <code>open</code> and passwords.</li>
+<li>Store passwords with a slow, salted hash.</li>
+<li>Know the rules that keep you out of trouble.</li>
+</ul><p class="time">About 65 minutes.</p></section>
+
+<h2>Caesar: shift every letter</h2>
+<p>Julius Caesar's cipher shifts each letter a fixed number of places: with shift 3, A→D, B→E, … Z→C. Decryption shifts back.</p>
+<textarea class="code" data-lang="quill" data-module="classic.ql">
+class Classic:
+    static def shiftChar(c: int, k: int) -> int:
+        if c >= 65 and c <= 90:
+            return (c - 65 + k + 26 * 100) % 26 + 65
+        if c >= 97 and c <= 122:
+            return (c - 97 + k + 26 * 100) % 26 + 97
+        return c                                   # leave spaces and punctuation
+
+    static def caesar(text: str, k: int) -> str:
+        out = new List[str]()
+        for i in range(text.length()):
+            out.add(Classic.chr(Classic.shiftChar(text.byteAt(i), k)))
+        return "".join(out)
+
+    static def vigenere(text: str, key: str, dir: int) -> str:
+        out = new List[str]()
+        j = 0
+        for i in range(text.length()):
+            c = text.byteAt(i)
+            isLetter = (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+            if isLetter:
+                k = key.lower().byteAt(j % key.length()) - 97
+                out.add(Classic.chr(Classic.shiftChar(c, k * dir)))
+                j += 1
+            else:
+                out.add(Classic.chr(c))
+        return "".join(out)
+
+    static def chr(c: int) -> str:
+        letters = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+        if c < 32 or c > 126:
+            return "?"
+        return letters.charAt(c - 32)
+
+    # how English-like is this text? higher is better
+    static def englishScore(text: str) -> int:
+        common = "etaoinshrdlu"
+        score = 0
+        t = text.lower()
+        for i in range(t.length()):
+            p = common.indexOf(t.charAt(i))
+            if p >= 0:
+                score += 12 - p
+        return score
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring classic
+
+class Main:
+    static def main():
+        secret = Classic.caesar("Meet me at the old bridge at noon", 3)
+        print("encrypted:", secret)
+        print("decrypted:", Classic.caesar(secret, -3))
+</textarea>
+<p>There are only 25 possible keys. An attacker just tries them all and picks the one that looks like English. A computer can even do the picking, by scoring how often common letters (e, t, a, o…) appear:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring classic
+
+class Main:
+    static def main():
+        intercepted = "Wkh sdvvzrug iru wkh vhuyhu lv vzrugilvk"
+        bestKey = 0
+        bestScore = -1
+        for k in range(26):
+            guess = Classic.caesar(intercepted, -k)
+            s = Classic.englishScore(guess)
+            if k < 5:
+                print("key", k, ":", guess)
+            if s > bestScore:
+                bestScore = s
+                bestKey = k
+        print("...")
+        print("best guess, key", bestKey, ":", Classic.caesar(intercepted, -bestKey))
+</textarea>
+<p>This is a <dfn>brute-force attack</dfn>: when the key space is small, try every key. Modern keys have 2<sup>128</sup> or 2<sup>256</sup> possibilities, which no computer can search.</p>
+
+<h2>Vigenère: a better idea, still broken</h2>
+<p>Vigenère uses a keyword: each letter of the key gives the shift for one letter of the message, repeating. For three centuries it was called “the indecipherable cipher”.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring classic
+
+class Main:
+    static def main():
+        msg = "attack the east wall at dawn"
+        c = Classic.vigenere(msg, "lemon", 1)
+        print("encrypted:", c)
+        print("decrypted:", Classic.vigenere(c, "lemon", -1))
+        print("wrong key:", Classic.vigenere(c, "melon", -1))
+</textarea>
+<p>Its weakness is the repetition. With a 5-letter key, letters 1, 6, 11, 16… are all a Caesar cipher with the same shift. Guess the key length, split the text into that many Caesar ciphers, and break each with letter frequencies, just like above. Long messages give enough letters for the statistics to work.</p>
+<div class="callout"><span class="label">The lesson of history</span><p>Every classical cipher fell to <em>patterns</em> that leaked through: letter frequencies, repeated keys, predictable message formats. Modern ciphers are designed so their output looks completely random, with no patterns at all. And by <dfn>Kerckhoffs's principle</dfn>, a cipher must stay secure even when the attacker knows exactly how it works: only the key is secret.</p></div>
+
+<h2>XOR and the one-time pad</h2>
+<p>XOR each byte of the message with a byte of key. XOR-ing again with the same key undoes it. If the key is truly random, as long as the message, and <strong>never reused</strong>, this “one-time pad” is provably unbreakable. Reuse the key, though, and it falls apart:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.text
+bring std.encoding
+bring std.cipher
+
+class Main:
+    static def main():
+        key = Text.bytes("Xq3!vR9#pL2@wK7$") # pretend this is random
+        a = Cipher.xorBytes(Text.bytes("PAY ALICE $100  "), key)
+        b = Cipher.xorBytes(Text.bytes("PAY BOB $9999999"), key)
+        print("ciphertext a:", Hex.encode(a))
+        print("ciphertext b:", Hex.encode(b))
+        print("decrypt a:   ", Text.fromBytes(Cipher.xorBytes(a, key)))
+        # the attacker doesn't know the key, but XORs the two ciphertexts:
+        leak = Cipher.xorBytes(a, b)          # = plaintext a XOR plaintext b; the key cancels out!
+        same = ""
+        for i in range(leak.size()):
+            if leak[i] == 0:
+                same += "^"
+            else:
+                same += " "
+        print("same letters:", same)
+        guess = Cipher.xorBytes(leak, Text.bytes("PAY ALICE $100  "))   # guess one message...
+        print("so b must be:", Text.fromBytes(guess))                  # ...and get the other
+</textarea>
+<p>The key cancels out completely. Knowing (or guessing) part of one message reveals the other. Real-world systems have been broken exactly this way. This is why modern ciphers need a fresh <dfn>nonce</dfn> (number used once) for every message.</p>
+
+<div class="quiz"><p>What's the fatal mistake in using the same XOR key for two messages?</p>
+<button>The ciphertexts are longer</button><button data-correct>XOR-ing the two ciphertexts cancels the key, leaving the two plaintexts XOR-ed together</button><button>XOR can't be reversed</button>
+<p class="why">c1 ⊕ c2 = (p1 ⊕ k) ⊕ (p2 ⊕ k) = p1 ⊕ p2. No key needed.</p></div>
+
+<h2>Doing it right: <code>std.crypto</code></h2>
+<p>Modern encryption needs a strong cipher (AES), a fresh random nonce per message, and an <dfn>authentication tag</dfn> so tampering is detected. Getting all three right by hand is hard; <code>Crypto.seal</code> does it for you. The key comes from the operating system's secure random source:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.text
+bring std.encoding
+bring std.crypto
+
+class Main:
+    static def main():
+        key = Crypto.generateKey(32)                       # 256 random bits: keep this secret
+        box1 = Crypto.seal(key, Text.bytes("meet at noon"))
+        box2 = Crypto.seal(key, Text.bytes("meet at noon"))
+        print("same message, different ciphertexts:", Hex.encode(box1) != Hex.encode(box2))
+        print("sealed size:", box1.size(), "bytes for a 12-byte message")
+        print("opened:", Text.fromBytes(Crypto.open(key, box1)))
+
+        box1[20] = box1[20] ^ 1                             # an attacker flips ONE bit
+        try:
+            Crypto.open(key, box1)
+            print("tampering not noticed?!")
+        catch Error as e:
+            print("tampering detected:", e.message)
+
+        other = Crypto.generateKey(32)
+        try:
+            Crypto.open(other, box2)
+        catch Error as e:
+            print("wrong key:", e.message)
+</textarea>
+<p>Each sealed box contains a random IV (so equal messages look different), the encrypted data, and a 32-byte HMAC tag. <code>open</code> checks the tag first, in constant time, and refuses to decrypt anything that was modified.</p>
+
+<h3>Encrypting with a password</h3>
+<p>Passwords aren't keys: they're short and guessable. <code>Crypto.encrypt</code> stretches a password into a key with PBKDF2, which deliberately repeats a hash thousands of times so that each guess costs an attacker real time. The output is text, safe to store or send:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.crypto
+
+class Main:
+    static def main():
+        # 2000 iterations keeps this example quick; Crypto.encrypt uses 20000 by default
+        token = Crypto.encryptWith("correct horse battery", "the vault code is 4417", 2000)
+        print("token:", token.substring(0, 40) + "...")
+        print("decrypted:", Crypto.decrypt("correct horse battery", token))
+        try:
+            Crypto.decrypt("correct horse batterie", token)
+        catch Error as e:
+            print("wrong password:", e.message)
+</textarea>
+
+<h2>Storing passwords</h2>
+<p>A website must check passwords without being able to read them, so that a stolen database doesn't reveal everyone's password. Never store passwords, or encrypt them; store a <strong>slow, salted hash</strong>:</p>
+<ul>
+<li><strong>Hash</strong>: one-way; you can check a guess but not reverse it.</li>
+<li><strong>Salted</strong>: a random value mixed in per user, so equal passwords get different hashes and precomputed tables are useless.</li>
+<li><strong>Slow</strong>: thousands of iterations, so testing billions of guesses is impractical.</li>
+</ul>
+<textarea class="code" data-lang="quill" data-run>
+bring std.crypto
+bring std.hash
+
+class Main:
+    static def main():
+        a = Crypto.hashPasswordWith("hunter2", 2000)       # default: Crypto.hashPassword, 20000 rounds
+        b = Crypto.hashPasswordWith("hunter2", 2000)
+        print("stored a:", a)
+        print("stored b:", b)
+        print("same password, same hash?", a == b, "(different salts)")
+        print("login 'hunter2':", Crypto.checkPassword("hunter2", a))
+        print("login 'Hunter2':", Crypto.checkPassword("Hunter2", a))
+        print()
+        print("why not plain SHA-256? It's fast, and identical for everyone:")
+        print("  ", Hash.sha256Hex("hunter2"))
+</textarea>
+<p>The stored string holds the iteration count, the salt and the hash, separated by <code>$</code>, so you can raise the iteration count later and re-hash users as they log in.</p>
+
+<h2>Authenticating messages: HMAC</h2>
+<p>Sometimes the message can be public but must not be forged: a download link, a game save, a webhook. An <dfn>HMAC</dfn> is a hash mixed with a secret key. Only someone with the key can make a valid one:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.text
+bring std.encoding
+bring std.hash
+bring std.crypto
+
+class Save:
+    static def sign(key: List[int], data: str) -> str:
+        return data + "|" + Hex.encode(Hash.hmacSha256(key, Text.bytes(data)))
+
+    static def verify(key: List[int], signed: str) -> bool:
+        bar = signed.indexOf("|")
+        if bar < 0:
+            return false
+        data = signed.substring(0, bar)
+        tag = Hex.decode(signed.substring(bar + 1, signed.length()))
+        return Crypto.equals(Hash.hmacSha256(key, Text.bytes(data)), tag)   # constant-time
+
+class Main:
+    static def main():
+        key = Text.bytes("server-side secret, never sent to players")
+        save = Save.sign(key, "level=4;gold=120")
+        print(save)
+        print("genuine save valid?", Save.verify(key, save))
+        cheat = save.replace("gold=120", "gold=999")
+        print("edited save valid? ", Save.verify(key, cheat))
+</textarea>
+<div class="callout"><span class="label">Why constant-time?</span><p>A normal comparison stops at the first wrong byte, so it returns slightly faster the more wrong the guess is. By timing many attempts, an attacker can discover a valid tag byte by byte. <code>Crypto.equals</code> always looks at every byte.</p></div>
+
+<h2>The rules</h2>
+<ol>
+<li><strong>Don't invent ciphers or protocols.</strong> Use well-studied ones through a high-level interface like <code>Crypto.seal</code>.</li>
+<li><strong>Never use <code>std.random</code> for keys, salts or tokens.</strong> It's predictable by design. Use <code>Crypto.randomBytes</code> / <code>generateKey</code>.</li>
+<li><strong>Never reuse a nonce</strong> with the same key.</li>
+<li><strong>Encryption without authentication is incomplete</strong>: attackers can modify what they can't read.</li>
+<li><strong>Passwords get slow salted hashes</strong>, never plain hashes, never encryption.</li>
+<li><strong>Keep keys out of source code</strong> and logs.</li>
+<li><strong>Know your library's limits.</strong> Quill's crypto is checked against published test vectors but is not audited or hardened against side channels. It's fine for learning and moderate-stakes tools; for critical systems use a vetted library through native bindings (lesson 33).</li>
+</ol>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Treating Base64 or hex as encryption.</li>
+<li>Comparing secrets with <code>==</code>.</li>
+<li>Printing keys or passwords in error messages and logs.</li>
+<li>Thinking a secret algorithm adds security (Kerckhoffs says it doesn't).</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Break this Vigenère ciphertext, knowing the key is 3 letters long: split it into three Caesar ciphers (letters 0, 3, 6…; 1, 4, 7…; 2, 5, 8…), break each with <code>englishScore</code>, and print the key.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring classic
+
+class Main:
+    static def main():
+        msg = "the quick brown fox jumps over the lazy dog while the eager hounds sleep near the warm fire"
+        print(Classic.vigenere(msg, "key", 1))
+</textarea>
+<details><summary>Show a hint</summary><p>Strip the spaces first (collect only letters), then for each column try all 26 shifts and keep the one with the best score. With short texts, scoring may pick a wrong letter; longer texts make it reliable.</p></details></li>
+<li><p>Write <code>Vault</code> with <code>store(password, secret)</code> and <code>load(password)</code> using <code>encryptWith</code>/<code>decrypt</code>, which locks itself after 3 wrong passwords.</p></li>
+<li><p>Use <code>Crypto.randomBytes(16)</code> and <code>Hex.encode</code> to make a session token. Why must you not use <code>std.random</code> here?</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why is the Caesar cipher weak?</summary><p>Only 25 keys, so brute force is instant; and letter frequencies survive.</p></details>
+<details><summary>What three things should password storage use?</summary><p>A one-way hash, a per-user random salt, and many iterations (slow).</p></details>
+<details><summary>What does an authentication tag give you?</summary><p>Detection of any change to the data, and proof it was made by a key holder.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Classical ciphers leak patterns; brute force and frequency analysis break them.</li>
+<li>Reused XOR keys cancel out; nonces must be unique.</li>
+<li><code>Crypto.seal/open</code>: random IV, AES, HMAC; tampering throws.</li>
+<li>Passwords: slow salted hashes. Messages: HMAC with constant-time checks.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

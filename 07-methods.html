@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Static methods: naming your code</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="07-methods">
+<main><article>
+<h1>Static methods: naming your code</h1>
+<p class="lede">As programs grow, you'll want to give a piece of code a name, then use it whenever you need it, with different inputs each time. In Quill that's a method. You've been writing one all along: <code>main</code>. Now you'll write your own.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Define static methods with parameters and a return type.</li>
+<li>Call them as <code>ClassName.method(...)</code>.</li>
+<li>Return values, and return early.</li>
+<li>Understand that parameters are local to their method.</li>
+<li>Write recursive methods that call themselves.</li>
+</ul><p class="time">About 50 minutes.</p></section>
+
+<h2>Your first method</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def greet():
+        print("Hello!")
+        print("Nice to see you.")
+
+    static def main():
+        Main.greet()
+        print("...")
+        Main.greet()
+</textarea>
+<p><code>static def greet():</code> defines a method called <code>greet</code> inside class <code>Main</code>. Defining it does nothing by itself. It's a recipe, not a meal. <code>Main.greet()</code> <dfn>calls</dfn> it: the program jumps into <code>greet</code>, runs its lines, and comes back to carry on where it left off.</p>
+<p>Because all code lives in classes, you call a static method through its class: <code>Main.greet()</code>, not just <code>greet()</code>. The order of methods in the class doesn't matter; <code>main</code> could be first or last.</p>
+<div class="callout"><span class="label">What does static mean?</span>
+<p>A <dfn>static</dfn> method belongs to the class itself. Soon you'll make objects, and most methods will belong to an object and work on its data. Static methods are the ones that don't need an object: utilities like “add these numbers” or “is this a prime?”.</p></div>
+
+<h2>Parameters: giving a method inputs</h2>
+<p>Inside the brackets of the definition you list <dfn>parameters</dfn>, each with a name and a type. When you call the method, you pass <dfn>arguments</dfn>: values for those parameters, in the same order.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def greet(name: str, times: int):
+        for i in range(times):
+            print("Hello,", name)
+
+    static def main():
+        Main.greet("Ada", 2)
+        Main.greet("Linus", 1)
+</textarea>
+<p>The types are required. The compiler checks every call: the right number of arguments, each of a suitable type. Try calling <code>Main.greet(2, "Ada")</code> to see what happens.</p>
+
+<h2>Returning a value</h2>
+<p>A method can calculate something and hand back the answer with <code>return</code>. Declare the type it returns after an arrow, <code>-&gt;</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def square(n: int) -> int:
+        return n * n
+
+    static def average(a: float, b: float) -> float:
+        return (a + b) / 2
+
+    static def main():
+        print(Main.square(7))
+        x = Main.square(3) + Main.square(4)
+        print(x)
+        print(Main.average(4, 7))
+</textarea>
+<p>A call to a method that returns something is an expression: you can print it, store it, or use it in a calculation, just like a number. And <code>Main.average(4, 7)</code> works because ints can become floats.</p>
+<p>A method without <code>-&gt;</code> returns nothing; its return type is <code>void</code>. In such a method, a bare <code>return</code> leaves early.</p>
+
+<h3>Returning early</h3>
+<p><code>return</code> ends the method immediately, even from inside a loop. That often makes code simpler:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def isPrime(n: int) -> bool:
+        if n < 2:
+            return false
+        d = 2
+        while d * d <= n:
+            if n % d == 0:
+                return false     # found a divisor: stop right here
+            d += 1
+        return true
+
+    static def main():
+        for n in range(1, 30):
+            if Main.isPrime(n):
+                print(n, "is prime")
+</textarea>
+<div class="quiz"><p>What does <code>Main.f(5)</code> return?<br><code>static def f(n: int) -&gt; int:</code> / <code>    if n &gt; 3: return 1</code> / <code>    return 2</code></p>
+<button>1 and 2</button><button data-correct>1</button><button>2</button>
+<p class="why">5 &gt; 3, so the method returns 1 and ends. The <code>return 2</code> line is never reached.</p></div>
+
+<h2>Methods have their own variables</h2>
+<p>Parameters and variables created inside a method are <dfn>local</dfn>: they exist only while that method runs, and other methods can't see them. Two methods can use the same variable names without interfering.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def double(n: int) -> int:
+        n = n * 2         # changes the local copy only
+        return n
+
+    static def main():
+        n = 10
+        print(Main.double(n))
+        print(n)          # still 10
+</textarea>
+<p>When you pass an <code>int</code>, <code>float</code>, <code>bool</code> or <code>str</code>, the method gets its own copy of the value. Changing the parameter doesn't touch the caller's variable. (Objects behave differently, as you'll see soon.)</p>
+
+<h2>Methods calling methods</h2>
+<p>Methods can call other methods, which lets you build big things out of small, well-named pieces:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def line(width: int) -> str:
+        return "+" + "-".repeat(width) + "+"
+
+    static def boxed(text: str) -> str:
+        edge = Main.line(text.length() + 2)
+        return edge + "\n| " + text + " |\n" + edge
+
+    static def main():
+        print(Main.boxed("Quill"))
+        print(Main.boxed("methods make code readable"))
+</textarea>
+<p>Methods can also live in other classes. A class that just groups related static methods is a neat way to organise code:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Temperature:
+    static def toFahrenheit(c: float) -> float:
+        return c * 9 / 5 + 32
+
+    static def toCelsius(f: float) -> float:
+        return (f - 32) * 5 / 9
+
+class Main:
+    static def main():
+        print(Temperature.toFahrenheit(100))
+        print(Temperature.toCelsius(98.6))
+</textarea>
+
+<h2>Recursion: a method that calls itself</h2>
+<p>A method may call itself. This is <dfn>recursion</dfn>, and it fits problems that contain smaller copies of themselves. The factorial of n is n × (factorial of n − 1), and the factorial of 1 is just 1:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def factorial(n: int) -> int:
+        if n <= 1:
+            return 1                         # the base case: stop here
+        return n * Main.factorial(n - 1)     # the recursive case
+
+    static def fib(n: int) -> int:
+        if n < 2:
+            return n
+        return Main.fib(n - 1) + Main.fib(n - 2)
+
+    static def main():
+        print(Main.factorial(10))
+        for i in range(12):
+            print("fib", i, "=", Main.fib(i))
+</textarea>
+<p>Every recursive method needs a <dfn>base case</dfn> that returns without recursing. Without one, it calls itself forever. On this site you'll get a “stack overflow” message; a natively compiled program would crash or hang.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Calling <code>greet()</code> instead of <code>Main.greet()</code>. The compiler says “unknown function”.</li>
+<li>Forgetting <code>-&gt; type</code> when the method returns a value, or forgetting <code>return</code> in a method that has one.</li>
+<li>Expecting a method to change the caller's <code>int</code> or <code>str</code> variable. Return the new value instead, and assign it: <code>n = Main.double(n)</code>.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write <code>max3(a: int, b: int, c: int) -&gt; int</code> that returns the largest of three numbers, and test it.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def max3(a: int, b: int, c: int) -> int:
+        best = a
+        if b > best:
+            best = b
+        if c > best:
+            best = c
+        return best
+
+    static def main():
+        print(Main.max3(3, 9, 4))
+        print(Main.max3(-1, -5, -2))
+</textarea></details></li>
+<li><p>Write <code>countChar(s: str, c: str) -&gt; int</code> that counts how many times the one-character string <code>c</code> appears in <code>s</code>, using a loop and <code>charAt</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def countChar(s: str, c: str) -> int:
+        n = 0
+        for i in range(s.length()):
+            if s.charAt(i) == c:
+                n += 1
+        return n
+
+    static def main():
+        print(Main.countChar("banana", "a"))
+        print(Main.countChar("quill", "z"))
+</textarea></details></li>
+<li><p>Write a recursive <code>power(base: int, exp: int) -&gt; int</code> using the rule base<sup>exp</sup> = base × base<sup>exp−1</sup> and base<sup>0</sup> = 1.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def power(base: int, exp: int) -> int:
+        if exp == 0:
+            return 1
+        return base * Main.power(base, exp - 1)
+
+    static def main():
+        print(Main.power(2, 10))
+        print(Main.power(3, 4))
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What's the difference between a parameter and an argument?</summary><p>A parameter is the named input in the definition (<code>n: int</code>); an argument is the actual value passed in a call (<code>7</code>).</p></details>
+<details><summary>How do you call a static method <code>area</code> in class <code>Geometry</code>?</summary><p><code>Geometry.area(...)</code>.</p></details>
+<details><summary>What must every recursive method have?</summary><p>A base case: a situation where it returns without calling itself.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>static def name(p: type, ...) -&gt; type:</code> defines a method; call it with <code>Class.name(...)</code>.</li>
+<li><code>return value</code> hands back a result and ends the method at once.</li>
+<li>Parameters and locals belong to one call of one method; basic values are copied in.</li>
+<li>Recursion solves a problem by solving a smaller copy of it, down to a base case.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

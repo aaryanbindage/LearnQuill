@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Binary search trees</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="40-trees">
+<main><article>
+<h1>Binary search trees</h1>
+<p class="lede">A hash map finds things fast, but it forgets their order. A sorted list keeps order, but inserting is slow. A binary search tree gives you both: fast insert, fast lookup, and everything in order whenever you want it. Trees are also the most natural place in all of programming to use recursion.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Understand tree vocabulary: root, child, leaf, height.</li>
+<li>Build a generic binary search tree with insert, contains, min and max.</li>
+<li>Walk a tree in order, pre-order, post-order and level by level.</li>
+<li>Delete a node, and see why balance matters.</li>
+</ul><p class="time">About 70 minutes.</p></section>
+
+<h2>Trees</h2>
+<p>A <dfn>tree</dfn> is made of nodes, where each node has children. The top node is the <dfn>root</dfn>; a node with no children is a <dfn>leaf</dfn>. In a <dfn>binary</dfn> tree, each node has at most two children, called left and right. The <dfn>height</dfn> is the number of levels.</p>
+<p>A <dfn>binary search tree</dfn> (BST) adds one rule: everything in a node's left subtree is smaller than it, and everything in its right subtree is larger.</p>
+<pre>            8
+          /   \
+         3     10
+        / \      \
+       1   6      14
+          / \    /
+         4   7  13</pre>
+<p>To find 7: it's less than 8, go left; more than 3, go right; more than 6, go right; found. Each step throws away half of what's left, just like binary search. In a tree of a million nodes that's about 20 steps, if the tree is balanced.</p>
+
+<h2>Building a BST</h2>
+<p>Insert follows the same path as search, and hangs the new node where the search fell off the tree. Written recursively, each method handles one node and leaves the rest to a recursive call:</p>
+<textarea class="code" data-lang="quill" data-module="bst.ql">
+class TreeNode[T]:
+    value: T
+    left: TreeNode[T]
+    right: TreeNode[T]
+    def init(self, v: T):
+        self.value = v
+
+class BST[T]:
+    root: TreeNode[T]
+    count: int
+
+    def insert(self, v: T):
+        self.root = self.insertAt(self.root, v)
+
+    private def insertAt(self, n: TreeNode[T], v: T) -> TreeNode[T]:
+        if n == null:
+            self.count += 1
+            return new TreeNode[T](v)
+        if v < n.value:
+            n.left = self.insertAt(n.left, v)
+        elif v > n.value:
+            n.right = self.insertAt(n.right, v)
+        return n                                  # equal: already there
+
+    def contains(self, v: T) -> bool:
+        n = self.root
+        while n != null:
+            if v == n.value:
+                return true
+            if v < n.value:
+                n = n.left
+            else:
+                n = n.right
+        return false
+
+    def min(self) -> T:
+        n = self.root
+        if n == null:
+            throw new Error("empty tree")
+        while n.left != null:
+            n = n.left
+        return n.value
+
+    def max(self) -> T:
+        n = self.root
+        if n == null:
+            throw new Error("empty tree")
+        while n.right != null:
+            n = n.right
+        return n.value
+
+    def height(self) -> int:
+        return self.heightOf(self.root)
+
+    private def heightOf(self, n: TreeNode[T]) -> int:
+        if n == null:
+            return 0
+        return 1 + self.heightOf(n.left).max(self.heightOf(n.right))
+
+    def inOrder(self) -> List[T]:
+        out = new List[T]()
+        self.walk(self.root, out)
+        return out
+
+    private def walk(self, n: TreeNode[T], out: List[T]):
+        if n == null:
+            return
+        self.walk(n.left, out)
+        out.add(n.value)
+        self.walk(n.right, out)
+
+    def size(self) -> int:
+        return self.count
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring bst
+
+class Main:
+    static def main():
+        t = new BST[int]()
+        for v in [8, 3, 10, 1, 6, 14, 4, 7, 13, 6]:
+            t.insert(v)
+        print("size", t.size(), "height", t.height())
+        print("min", t.min(), "max", t.max())
+        print("has 7?", t.contains(7), " has 5?", t.contains(5))
+        parts = new List[str]()
+        for v in t.inOrder():
+            parts.add(str(v))
+        print("in order:", " ".join(parts))
+
+        words = new BST[str]()
+        for w in "the quick brown fox jumps over the lazy dog".split(" "):
+            words.insert(w)
+        print(", ".join(words.inOrder()))
+</textarea>
+<p>The generic <code>BST[T]</code> works for any type that supports <code>&lt;</code> and <code>&gt;</code>: ints, floats and strings. Notice that walking the tree in order gives the values sorted, for free. And the duplicate 6 was ignored, so a BST can act as a sorted set.</p>
+
+<div class="quiz"><p>You insert 5, 2, 8, 1 into an empty BST. Where does 1 go?</p>
+<button>Right child of 2</button><button data-correct>Left child of 2</button><button>Left child of 8</button>
+<p class="why">1 &lt; 5, go left to 2; 1 &lt; 2, go left; it's empty, so 1 becomes 2's left child.</p></div>
+
+<h2>Traversals</h2>
+<p>There are three natural depth-first orders, depending on when you visit the node relative to its children, plus breadth-first (level by level), which uses a queue:</p>
+<table>
+<tr><th>Order</th><th>Visit</th><th>Used for</th></tr>
+<tr><td>in-order</td><td>left, node, right</td><td>sorted output</td></tr>
+<tr><td>pre-order</td><td>node, left, right</td><td>copying a tree, printing structure</td></tr>
+<tr><td>post-order</td><td>left, right, node</td><td>deleting, evaluating expression trees</td></tr>
+<tr><td>level-order</td><td>row by row</td><td>shortest paths, printing by depth</td></tr>
+</table>
+<textarea class="code" data-lang="quill" data-run>
+bring bst
+
+class Walks:
+    static def pre(n: TreeNode[int], out: List[str]):
+        if n == null:
+            return
+        out.add(str(n.value))
+        Walks.pre(n.left, out)
+        Walks.pre(n.right, out)
+
+    static def post(n: TreeNode[int], out: List[str]):
+        if n == null:
+            return
+        Walks.post(n.left, out)
+        Walks.post(n.right, out)
+        out.add(str(n.value))
+
+    static def levels(root: TreeNode[int]):
+        row = new List[TreeNode[int]]()
+        if root != null:
+            row.add(root)
+        depth = 0
+        while not row.isEmpty():
+            next = new List[TreeNode[int]]()
+            vals = new List[str]()
+            for n in row:
+                vals.add(str(n.value))
+                if n.left != null:
+                    next.add(n.left)
+                if n.right != null:
+                    next.add(n.right)
+            print("  depth", depth, ":", " ".join(vals))
+            row = next
+            depth += 1
+
+    static def draw(n: TreeNode[int], indent: str):
+        if n == null:
+            return
+        Walks.draw(n.right, indent + "    ")
+        print(indent + str(n.value))
+        Walks.draw(n.left, indent + "    ")
+
+class Main:
+    static def main():
+        t = new BST[int]()
+        for v in [8, 3, 10, 1, 6, 14, 4, 7, 13]:
+            t.insert(v)
+        a = new List[str]()
+        Walks.pre(t.root, a)
+        print("pre-order: ", " ".join(a))
+        b = new List[str]()
+        Walks.post(t.root, b)
+        print("post-order:", " ".join(b))
+        print("level-order:")
+        Walks.levels(t.root)
+        print("sideways (root on the left):")
+        Walks.draw(t.root, "")
+</textarea>
+
+<h2>Deleting</h2>
+<p>Deletion has three cases:</p>
+<ol>
+<li><strong>A leaf</strong>: just remove it.</li>
+<li><strong>One child</strong>: replace the node with its child.</li>
+<li><strong>Two children</strong>: find the smallest value in the right subtree (the node's <dfn>successor</dfn>), copy it into this node, then delete the successor from the right subtree. The successor has no left child, so that's case 1 or 2.</li>
+</ol>
+<textarea class="code" data-lang="quill" data-run>
+bring bst
+
+class Delete:
+    static def remove(n: TreeNode[int], v: int) -> TreeNode[int]:
+        if n == null:
+            return null
+        if v < n.value:
+            n.left = Delete.remove(n.left, v)
+        elif v > n.value:
+            n.right = Delete.remove(n.right, v)
+        else:
+            if n.left == null:
+                return n.right             # cases 1 and 2
+            if n.right == null:
+                return n.left
+            s = n.right                    # case 3: find the successor
+            while s.left != null:
+                s = s.left
+            n.value = s.value
+            n.right = Delete.remove(n.right, s.value)
+        return n
+
+class Main:
+    static def show(t: BST[int]) -> str:
+        parts = new List[str]()
+        for v in t.inOrder():
+            parts.add(str(v))
+        return " ".join(parts)
+
+    static def main():
+        t = new BST[int]()
+        for v in [8, 3, 10, 1, 6, 14, 4, 7, 13]:
+            t.insert(v)
+        for v in [1, 14, 3, 8]:            # a leaf, one child, two children, the root
+            t.root = Delete.remove(t.root, v)
+            print("removed", v, "->", Main.show(t), " root is", t.root.value)
+</textarea>
+
+<h2>Balance</h2>
+<p>A BST is only fast if it's bushy. Insert values in sorted order and every node goes to the right: the “tree” is really a linked list, and every operation is O(n).</p>
+<textarea class="code" data-lang="quill" data-run>
+bring bst
+bring std.random
+
+class Main:
+    static def main():
+        sorted = new BST[int]()
+        for i in range(500):
+            sorted.insert(i)
+        shuffled = new BST[int]()
+        r = new Random(1)
+        for i in range(500):
+            shuffled.insert(r.nextInt(100000))
+        print("500 sorted inserts:  height", sorted.height())
+        print("500 random inserts:  height", shuffled.height())
+        print("a perfect tree would have height 9")
+</textarea>
+<p><dfn>Self-balancing trees</dfn> (AVL trees, red-black trees, B-trees) fix this by rearranging nodes on every insert so the height stays O(log n). They're how databases index data and how many languages implement sorted maps. The rotations they use are a great extension project once this lesson feels comfortable.</p>
+<table>
+<tr><th></th><th>Balanced BST</th><th>Hash map</th><th>Sorted list</th></tr>
+<tr><td>find</td><td>O(log n)</td><td>O(1) average</td><td>O(log n)</td></tr>
+<tr><td>insert / delete</td><td>O(log n)</td><td>O(1) average</td><td>O(n)</td></tr>
+<tr><td>in order, min, max, ranges</td><td>yes, cheaply</td><td>no</td><td>yes</td></tr>
+</table>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Forgetting to assign the result of a recursive insert or delete back (<code>n.left = …</code>), so the change is lost.</li>
+<li>Forgetting the <code>null</code> base case in recursive tree methods.</li>
+<li>Feeding sorted data into an unbalanced BST and wondering why it's slow.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write <code>countLeaves</code> and <code>sum</code> for a <code>TreeNode[int]</code>, recursively.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring bst
+
+class Main:
+    static def leaves(n: TreeNode[int]) -> int:
+        if n == null:
+            return 0
+        if n.left == null and n.right == null:
+            return 1
+        return Main.leaves(n.left) + Main.leaves(n.right)
+
+    static def sum(n: TreeNode[int]) -> int:
+        if n == null:
+            return 0
+        return n.value + Main.sum(n.left) + Main.sum(n.right)
+
+    static def main():
+        t = new BST[int]()
+        for v in [8, 3, 10, 1, 6, 14, 4, 7, 13]:
+            t.insert(v)
+        print("leaves", Main.leaves(t.root), "sum", Main.sum(t.root))
+</textarea></details></li>
+<li><p>Write <code>range(lo, hi)</code> that returns all values between lo and hi in order, skipping subtrees that can't contain any.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring bst
+
+class Main:
+    static def collect(n: TreeNode[int], lo: int, hi: int, out: List[str]):
+        if n == null:
+            return
+        if lo < n.value:
+            Main.collect(n.left, lo, hi, out)
+        if n.value >= lo and n.value <= hi:
+            out.add(str(n.value))
+        if hi > n.value:
+            Main.collect(n.right, lo, hi, out)
+
+    static def main():
+        t = new BST[int]()
+        for v in [8, 3, 10, 1, 6, 14, 4, 7, 13]:
+            t.insert(v)
+        out = new List[str]()
+        Main.collect(t.root, 4, 10, out)
+        print(" ".join(out))
+</textarea></details></li>
+<li><p>Build a balanced BST from a sorted list: make the middle element the root, then recurse on each half. Check its height.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring bst
+
+class Main:
+    static def build(xs: List[int], lo: int, hi: int) -> TreeNode[int]:
+        if lo > hi:
+            return null
+        mid = (lo + hi) / 2
+        n = new TreeNode[int](xs[mid])
+        n.left = Main.build(xs, lo, mid - 1)
+        n.right = Main.build(xs, mid + 1, hi)
+        return n
+
+    static def main():
+        xs = new List[int]()
+        for i in range(500):
+            xs.add(i)
+        t = new BST[int]()
+        t.root = Main.build(xs, 0, xs.size() - 1)
+        print("height", t.height())
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What's the BST rule?</summary><p>Left subtree values are smaller than the node; right subtree values are larger.</p></details>
+<details><summary>Which traversal gives sorted output?</summary><p>In-order: left, node, right.</p></details>
+<details><summary>Why can a BST become O(n)?</summary><p>Inserting in sorted order makes it a single chain; it needs balancing to stay O(log n).</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>A BST keeps smaller values left and larger right; search halves the tree each step.</li>
+<li>Recursion fits trees: handle one node, recurse on the children, stop at null.</li>
+<li>In-order traversal is sorted; level-order uses a queue of the current row.</li>
+<li>Balance keeps operations O(log n); sorted input destroys it.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

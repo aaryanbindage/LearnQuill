@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weak references and cycles</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="25-weak">
+<main><article>
+<h1>Weak references and cycles</h1>
+<p class="lede">Reference counting has one blind spot. If two objects point at each other, each keeps the other's count above zero forever, even after your program has lost track of both. That's a leak. Quill's answer is the <code>weak</code> reference: a pointer that lets you reach an object without keeping it alive.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Create a reference cycle and watch it leak.</li>
+<li>Fix it with a <code>weak</code> field.</li>
+<li>Read weak references safely, checking for <code>null</code>.</li>
+<li>Recognise the classic patterns: parent pointers, back-links and observers.</li>
+</ul><p class="time">About 45 minutes.</p></section>
+
+<h2>A cycle that leaks</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Person:
+    name: str
+    friend: Person
+    def init(self, name: str):
+        self.name = name
+
+class Main:
+    static def makeFriends():
+        a = new Person("Ann")
+        b = new Person("Bob")
+        a.friend = b
+        b.friend = a
+
+    static def main():
+        base = heap_live()
+        Main.makeFriends()
+        print("objects still alive:", heap_live() - base)
+</textarea>
+<p>When <code>makeFriends</code> returns, its locals go away. But Ann's count is still 1 (Bob's <code>friend</code> field points at her) and Bob's is 1 too. Nobody can reach either of them, yet neither count reaches zero. They'll sit there until the program ends.</p>
+<pre>   Ann ──friend──▶ Bob
+    ▲               │
+    └────friend─────┘     counts never reach 0</pre>
+
+<h2>Breaking the cycle with weak</h2>
+<p>A <code>weak</code> field holds a reference that <em>doesn't count</em>. Make one direction weak and the cycle is broken:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Parent:
+    name: str
+    child: Child
+    def init(self, name: str):
+        self.name = name
+
+class Child:
+    name: str
+    parent: weak Parent          # does not keep the parent alive
+    def init(self, name: str):
+        self.name = name
+
+class Main:
+    static def family():
+        p = new Parent("Pat")
+        c = new Child("Cy")
+        p.child = c
+        c.parent = p
+        print(c.name + "'s parent is " + c.parent.name)
+
+    static def main():
+        base = heap_live()
+        Main.family()
+        print("objects still alive:", heap_live() - base)
+</textarea>
+<p>When <code>family</code> ends, the parent's count drops to zero, since the child's pointer is weak and doesn't count. The parent is freed, which releases its <code>child</code> field, so the child is freed too. Nothing is left over.</p>
+
+<h2>Weak references can become null</h2>
+<p>Because a weak reference doesn't keep its object alive, the object can die while the weak reference still exists. Reading a weak reference gives the object if it's alive, or <code>null</code> if it isn't. So always check:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Target:
+    name: str
+    def init(self, name: str):
+        self.name = name
+
+class Main:
+    static def main():
+        t = new Target("dragon")
+        w: weak Target = t
+        if w != null:
+            print("still here:", w.name)
+        t = null                              # the last strong reference goes
+        if w == null:
+            print("gone: the weak reference now reads as null")
+</textarea>
+
+<div class="callout"><span class="label">Rule of thumb</span><p>Strong references point <em>down</em> and <em>forward</em>, from owner to owned. Weak references point <em>up</em> and <em>back</em>: child to parent, item to container, listener to the thing it listens to. Ask “who owns whom?” and the answer tells you which pointer should be weak.</p></div>
+
+<h2>A tree with parent pointers</h2>
+<p>File systems, user interfaces and organisation charts are trees where each node needs to find its parent. Children are strong; the parent pointer is weak:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Folder:
+    name: str
+    parent: weak Folder
+    children: List[Folder]
+
+    def init(self, name: str):
+        self.name = name
+        self.children = new List[Folder]()
+
+    def add(self, name: str) -> Folder:
+        f = new Folder(name)
+        f.parent = self
+        self.children.add(f)
+        return f
+
+    def path(self) -> str:
+        p = self.parent
+        if p == null:
+            return "/" + self.name
+        return p.path() + "/" + self.name
+
+class Main:
+    static def main():
+        base = heap_live()
+        root = new Folder("home")
+        docs = root.add("ada").add("documents")
+        root.add("guest")
+        print(docs.path())
+        docs = null
+        root = null
+        print("leaked:", heap_live() - base)
+</textarea>
+<p>Notice how <code>path</code> copies the weak field into a local <code>p</code> first. Reading a weak reference produces a normal strong reference, so the local keeps the parent alive while we use it, and we check it once instead of reading the field twice.</p>
+
+<div class="quiz"><p>A <code>Window</code> owns a list of <code>Button</code>s, and each button needs to tell its window when it's clicked. Which pointer should be weak?</p>
+<button>Window → Button</button><button data-correct>Button → Window</button><button>Both</button><button>Neither</button>
+<p class="why">The window owns its buttons, so that's strong. The button's pointer back to its window is the back-pointer, so make it weak. Making both weak would free the buttons straight away.</p></div>
+
+<h2>Where weak can go</h2>
+<ul>
+<li><code>weak</code> works on <strong>class types</strong> only, not on <code>str</code>, <code>int</code> or lists of things.</li>
+<li>It can be used on <strong>fields</strong> and <strong>local variables</strong>, but not parameters or return types.</li>
+<li>Writing to a weak variable looks normal: <code>c.parent = p</code>.</li>
+</ul>
+<textarea class="code" data-lang="quill" data-run data-expect="error">
+class Node:
+    n: int
+
+class Main:
+    static def keep(n: weak Node):      # not allowed on a parameter
+        pass
+
+    static def main():
+        Main.keep(new Node())
+</textarea>
+
+<h2>Breaking cycles by hand</h2>
+<p>Sometimes a cycle is genuinely two-way and neither side owns the other. Then you can break it yourself, by setting a link to <code>null</code> when you're done:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Person:
+    friend: Person
+
+class Main:
+    static def main():
+        base = heap_live()
+        a = new Person()
+        b = new Person()
+        a.friend = b
+        b.friend = a
+        a.friend = null           # break the loop before letting go
+        a = null
+        b = null
+        print("leaked:", heap_live() - base)
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Making the wrong side weak. If the only reference to an object is weak, it dies immediately and reads as <code>null</code>.</li>
+<li>Reading a weak field twice: it could, in principle, change in between. Copy it into a local, check, then use the local.</li>
+<li>Forgetting that a leak doesn't crash anything. You only find cycles by measuring. Use <code>heap_live()</code> in tests, or <code>--check</code> (lesson 32).</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>A <code>Team</code> has a list of <code>Player</code>s, and each player knows its team. Write both classes without a leak, and prove it with <code>heap_live()</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Team:
+    name: str
+    players: List[Player]
+    def init(self, name: str):
+        self.name = name
+        self.players = new List[Player]()
+    def sign(self, name: str):
+        p = new Player(name)
+        p.team = self
+        self.players.add(p)
+
+class Player:
+    name: str
+    team: weak Team
+    def init(self, name: str):
+        self.name = name
+
+class Main:
+    static def main():
+        base = heap_live()
+        t = new Team("Quills")
+        t.sign("Ada")
+        t.sign("Bo")
+        for p in t.players:
+            print(p.name, "plays for", p.team.name)
+        t = null
+        print("leaked:", heap_live() - base)
+</textarea></details></li>
+<li><p>Write a doubly linked list of three nodes (<code>next</code> strong, <code>prev</code> weak) and walk it backwards from the last node.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Node:
+    v: int
+    next: Node
+    prev: weak Node
+    def init(self, v: int):
+        self.v = v
+
+class Main:
+    static def main():
+        base = heap_live()
+        a = new Node(1)
+        b = new Node(2)
+        c = new Node(3)
+        a.next = b
+        b.prev = a
+        b.next = c
+        c.prev = b
+        cur = c
+        while cur != null:
+            print(cur.v)
+            cur = cur.prev
+        a = null
+        b = null
+        c = null
+        print("leaked:", heap_live() - base)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why do reference cycles leak?</summary><p>Each object in the loop is referenced by another, so no count ever reaches zero, even when the program can't reach any of them.</p></details>
+<details><summary>What does reading a weak reference give you after its object has been freed?</summary><p><code>null</code>.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Cycles of strong references leak.</li>
+<li><code>weak</code> fields and locals refer without owning; use them for back-pointers.</li>
+<li>Reading a weak reference gives a strong reference or <code>null</code>: copy, check, use.</li>
+<li>Or break the cycle by hand with <code>null</code>.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

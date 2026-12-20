@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Booleans and decisions</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="05-decisions">
+<main><article>
+<h1>Booleans and decisions</h1>
+<p class="lede">So far every program ran every line, top to bottom. Real programs make choices: if the password is right, let them in; otherwise, show an error. This lesson covers true and false values, comparisons, and the <code>if</code> statement that lets a program decide what to do.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Compare values with <code>== != &lt; &lt;= &gt; &gt;=</code> to get a <code>bool</code>.</li>
+<li>Choose between paths with <code>if</code>, <code>elif</code> and <code>else</code>.</li>
+<li>Combine conditions with <code>and</code>, <code>or</code>, <code>not</code> and <code>xor</code>.</li>
+<li>Store results of tests in <code>bool</code> variables with good names.</li>
+<li>Understand why Quill has no “truthy” values.</li>
+</ul><p class="time">About 40 minutes.</p></section>
+
+<h2>Comparisons give booleans</h2>
+<p>A <code>bool</code> has only two possible values: <code>true</code> and <code>false</code>. You usually get one by comparing things:</p>
+<table>
+<tr><th>Operator</th><th>Means</th><th>Example</th></tr>
+<tr><td><code>==</code></td><td>equal to</td><td><code>3 == 3</code> is true</td></tr>
+<tr><td><code>!=</code></td><td>not equal to</td><td><code>3 != 4</code> is true</td></tr>
+<tr><td><code>&lt;</code> <code>&lt;=</code></td><td>less than (or equal)</td><td><code>2 &lt; 5</code> is true</td></tr>
+<tr><td><code>&gt;</code> <code>&gt;=</code></td><td>greater than (or equal)</td><td><code>5 &gt;= 5</code> is true</td></tr>
+</table>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        age = 15
+        print(age >= 13)
+        print(age == 18)
+        isTeen = age >= 13 and age <= 19
+        print("teenager?", isTeen)
+</textarea>
+<div class="callout warn"><span class="label">= is not ==</span>
+<p>One equals sign <em>stores</em> a value: <code>x = 5</code>. Two <em>compares</em>: <code>x == 5</code> asks “is x equal to 5?”. Mixing them up is one of the most common mistakes in every language.</p></div>
+
+<h2>The <code>if</code> statement</h2>
+<p><code>if</code> runs a block only when its condition is <code>true</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        temperature = 31
+        if temperature > 30:
+            print("It's hot! Drink some water.")
+        print("Have a nice day.")
+</textarea>
+<p>The indented line belongs to the <code>if</code>, so it only runs when the condition holds. The last line isn't indented under the <code>if</code>, so it always runs. Change <code>31</code> to <code>20</code> and run again.</p>
+
+<h3>else: the other path</h3>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        password = "swordfish"
+        if password == "swordfish":
+            print("Welcome in.")
+        else:
+            print("Wrong password.")
+</textarea>
+<p>Exactly one of the two blocks runs: never both, never neither.</p>
+
+<h3>elif: more than two paths</h3>
+<p><code>elif</code> (short for “else if”) adds more choices. Quill checks the conditions in order and runs the block for the <strong>first</strong> one that's true, then skips the rest:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        score = 72
+        if score >= 90:
+            print("Grade A")
+        elif score >= 70:
+            print("Grade B")
+        elif score >= 50:
+            print("Grade C")
+        else:
+            print("Keep practising")
+</textarea>
+<p>A score of 72 is not ≥ 90, but it is ≥ 70, so it prints Grade B and stops checking. Order matters: if you checked <code>score &gt;= 50</code> first, 72 would get a C.</p>
+<div class="try"><span class="label">Try it</span><ol>
+<li>Try scores of 95, 50, 49 and 70. Predict each answer before you run.</li>
+<li>Add a new top grade, <code>A*</code>, for scores of 97 and above. Where must it go?</li>
+</ol></div>
+
+<div class="quiz"><p>With <code>x = 10</code>, what does this print?<br><code>if x &gt; 5: print("big")</code> / <code>elif x &gt; 8: print("huge")</code> / <code>else: print("small")</code></p>
+<button>big and huge</button><button data-correct>big</button><button>huge</button>
+<p class="why">Only the first true branch runs. <code>x &gt; 5</code> is true, so it prints <code>big</code> and never checks <code>x &gt; 8</code>.</p></div>
+
+<h2>Combining conditions</h2>
+<table>
+<tr><th>Operator</th><th>True when…</th></tr>
+<tr><td><code>a and b</code></td><td>both are true</td></tr>
+<tr><td><code>a or b</code></td><td>at least one is true</td></tr>
+<tr><td><code>not a</code></td><td><code>a</code> is false</td></tr>
+<tr><td><code>a xor b</code></td><td>exactly one is true</td></tr>
+</table>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        age = 16
+        hasTicket = true
+        withAdult = false
+
+        if hasTicket and (age >= 18 or withAdult):
+            print("Enjoy the film")
+        else:
+            print("Sorry, you can't go in")
+
+        isWeekend = true
+        if not isWeekend:
+            print("School day")
+        print(true xor true, true xor false)
+</textarea>
+<p><code>and</code> and <code>or</code> are <dfn>short-circuit</dfn> operators: if the left side already decides the answer, the right side isn't even evaluated. In <code>false and anything</code>, the <code>anything</code> is skipped. That's useful for guarding: <code>if name != null and name.length() &gt; 0</code> never calls <code>length()</code> on a missing string.</p>
+<p>A range check needs two comparisons joined with <code>and</code>. Unlike maths, you can't write <code>13 &lt;= age &lt;= 19</code>; write <code>age &gt;= 13 and age &lt;= 19</code>.</p>
+
+<h2>Conditions must really be bool</h2>
+<p>Some languages let you write <code>if count:</code> to mean “if count isn't zero”. Quill doesn't: a condition must be a <code>bool</code>. Run this to see the error:</p>
+<textarea class="code" data-lang="quill" data-run data-expect="error">
+class Main:
+    static def main():
+        count = 3
+        if count:
+            print("we have some")
+</textarea>
+<p>Say what you mean: <code>if count &gt; 0:</code> or <code>if count != 0:</code>. This rule removes a whole family of subtle bugs.</p>
+
+<h2>Nesting and good names</h2>
+<p>An <code>if</code> can go inside another <code>if</code>; just indent again. But deep nesting gets hard to read. Often a well-named <code>bool</code> variable makes the logic clearer:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        year = 2028
+        divisibleBy4 = year % 4 == 0
+        centuryYear = year % 100 == 0
+        divisibleBy400 = year % 400 == 0
+        isLeap = divisibleBy4 and (not centuryYear or divisibleBy400)
+        if isLeap:
+            print(year, "is a leap year")
+        else:
+            print(year, "is not a leap year")
+</textarea>
+<p>Names like <code>isLeap</code>, <code>hasTicket</code> and <code>canVote</code> read like questions, which makes <code>if</code> statements read like sentences.</p>
+
+<h2>One-line blocks and pass</h2>
+<p>A very short block can go on the same line as its header: <code>if x &lt; 0: x = 0</code>. And when you need a block that does nothing (perhaps as a placeholder), write <code>pass</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        x = -4
+        if x < 0: x = 0
+        print(x)
+        if x == 0:
+            pass    # TODO: decide what to do here
+        else:
+            print("not zero")
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Writing <code>=</code> instead of <code>==</code> in a condition.</li>
+<li>Forgetting the colon after <code>if</code>, <code>elif</code> or <code>else</code>.</li>
+<li>Ordering <code>elif</code> branches badly so a broad test catches values meant for a narrower one later.</li>
+<li>Writing <code>else if</code>. In Quill it's one word: <code>elif</code>.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Given a number <code>n</code>, print <code>positive</code>, <code>negative</code> or <code>zero</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        n = -3
+        if n > 0:
+            print("positive")
+        elif n < 0:
+            print("negative")
+        else:
+            print("zero")
+</textarea></details></li>
+<li><p>FizzBuzz for one number: print <code>Fizz</code> if it divides by 3, <code>Buzz</code> if by 5, <code>FizzBuzz</code> if by both, otherwise the number itself. Try 15, 9, 10 and 7.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        n = 15
+        if n % 15 == 0:
+            print("FizzBuzz")
+        elif n % 3 == 0:
+            print("Fizz")
+        elif n % 5 == 0:
+            print("Buzz")
+        else:
+            print(n)
+</textarea></details></li>
+<li><p>A shop gives free delivery if the order is at least 40.0, <em>or</em> the customer is a member and the order is at least 20.0. Write the check for <code>total = 25.0</code> and <code>member = true</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        total = 25.0
+        member = true
+        freeDelivery = total >= 40.0 or (member and total >= 20.0)
+        if freeDelivery:
+            print("Free delivery!")
+        else:
+            print("Delivery costs 3.99")
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>In an <code>if</code> / <code>elif</code> / <code>else</code> chain, how many blocks run?</summary><p>Exactly one: the first whose condition is true, or the <code>else</code> block if none are.</p></details>
+<details><summary>What does “short-circuit” mean for <code>and</code>?</summary><p>If the left side is <code>false</code>, the right side isn't evaluated, because the answer is already <code>false</code>.</p></details>
+<details><summary>Why is <code>if n:</code> an error when <code>n</code> is an <code>int</code>?</summary><p>Conditions must be <code>bool</code>. Write a comparison such as <code>n != 0</code>.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Comparisons (<code>== != &lt; &lt;= &gt; &gt;=</code>) produce a <code>bool</code>: <code>true</code> or <code>false</code>.</li>
+<li><code>if</code> / <code>elif</code> / <code>else</code> runs the first matching block.</li>
+<li><code>and</code>, <code>or</code> (both short-circuit), <code>not</code> and <code>xor</code> combine conditions.</li>
+<li>Conditions must be <code>bool</code>; there are no truthy numbers or strings.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

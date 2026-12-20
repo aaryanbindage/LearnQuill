@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Big-O: how code scales</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="36-complexity">
+<main><article>
+<h1>Big-O: how code scales</h1>
+<p class="lede">Two programs can give the same answer, but one finishes instantly on a million items while the other takes a week. The difference is rarely the language or the computer. It's how the amount of work grows as the input grows. This lesson gives you the vocabulary for that, Big-O notation, and the habit of counting work before you write code.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Count the steps an algorithm takes as its input grows.</li>
+<li>Describe growth with Big-O: O(1), O(log n), O(n), O(n log n), O(n²), O(2ⁿ).</li>
+<li>Recognise each class from the shape of the code.</li>
+<li>Know the cost of the operations on Quill's <code>List</code>, <code>Map</code> and <code>Set</code>.</li>
+</ul><p class="time">About 50 minutes.</p></section>
+
+<h2>Counting steps</h2>
+<p>Timing code is unreliable: it depends on the machine, and on what else is running. Instead, we count the basic steps an algorithm takes, and watch how that count grows. Here are three ways to answer “does this list contain a duplicate?”:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Steps:
+    n: int
+
+class Dup:
+    static def compareAll(xs: List[int], s: Steps) -> bool:
+        for i in range(xs.size()):
+            for j in range(i + 1, xs.size()):
+                s.n += 1
+                if xs[i] == xs[j]:
+                    return true
+        return false
+
+    static def sortFirst(xs: List[int], s: Steps) -> bool:
+        ys = xs.sorted()
+        s.n += xs.size() * 10          # roughly n log n for the sort, see below
+        for i in range(1, ys.size()):
+            s.n += 1
+            if ys[i] == ys[i - 1]:
+                return true
+        return false
+
+    static def withSet(xs: List[int], s: Steps) -> bool:
+        seen = new Set[int]()
+        for x in xs:
+            s.n += 1
+            if not seen.add(x):
+                return true
+        return false
+
+class Main:
+    static def main():
+        for n in [10, 100, 1000]:
+            xs = new List[int]()
+            for i in range(n):
+                xs.add(i * 7)              # no duplicates: the worst case
+            a = new Steps()
+            b = new Steps()
+            c = new Steps()
+            Dup.compareAll(xs, a)
+            Dup.sortFirst(xs, b)
+            Dup.withSet(xs, c)
+            print("n =", n, " compare all:", a.n, " sort first:", b.n, " set:", c.n)
+</textarea>
+<p>Each time n grows 10×, “compare all” does about <strong>100×</strong> the work, while the set version does 10× the work. At a million items, that's the difference between a million steps and half a trillion.</p>
+
+<h2>Big-O notation</h2>
+<p>Big-O describes the <em>shape</em> of growth, ignoring constants and small terms. If an algorithm takes 3n² + 5n + 20 steps, it's O(n²): for large n, the n² term is all that matters.</p>
+<table>
+<tr><th>Big-O</th><th>Name</th><th>n = 1,000</th><th>n = 1,000,000</th><th>Typical code</th></tr>
+<tr><td>O(1)</td><td>constant</td><td>1</td><td>1</td><td>index a list, look up a map key</td></tr>
+<tr><td>O(log n)</td><td>logarithmic</td><td>10</td><td>20</td><td>binary search: halve the problem each step</td></tr>
+<tr><td>O(n)</td><td>linear</td><td>1,000</td><td>1,000,000</td><td>one loop over the input</td></tr>
+<tr><td>O(n log n)</td><td>“n log n”</td><td>10,000</td><td>20,000,000</td><td>good sorting algorithms</td></tr>
+<tr><td>O(n²)</td><td>quadratic</td><td>1,000,000</td><td>10¹²</td><td>a loop inside a loop over the input</td></tr>
+<tr><td>O(2ⁿ)</td><td>exponential</td><td>more than atoms in the universe</td><td>—</td><td>trying every subset</td></tr>
+</table>
+<p>A computer does around a billion simple steps a second. So O(n²) on a million items takes about 15 minutes; O(n log n) takes a fraction of a second.</p>
+
+<h2>Reading complexity from code</h2>
+<ul>
+<li><strong>A loop over n items</strong> doing constant work each time: O(n).</li>
+<li><strong>Two nested loops</strong> over the input: O(n²). Three: O(n³).</li>
+<li><strong>Two loops one after the other</strong>: O(n) + O(n) = still O(n).</li>
+<li><strong>Halving the problem</strong> each step (<code>while n &gt; 0: n = n / 2</code>): O(log n).</li>
+<li><strong>A call inside a loop</strong>: multiply the loop count by the call's cost. This is where hidden O(n²) lives.</li>
+</ul>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def halvings(n: int) -> int:
+        steps = 0
+        while n > 1:
+            n = n / 2
+            steps += 1
+        return steps
+
+    static def main():
+        for n in [8, 1024, 1000000, 1000000000]:
+            print(n, "can be halved", Main.halvings(n), "times")
+</textarea>
+<p>That's why O(log n) is so good: even a billion items need fewer than 30 halvings.</p>
+
+<div class="quiz"><p>What's the complexity of this?<br><code>for i in range(n):</code> / <code>    if xs.contains(i): count += 1</code><br>where <code>xs</code> is a <code>List</code> of n items.</p>
+<button>O(n)</button><button data-correct>O(n²)</button><button>O(log n)</button>
+<p class="why"><code>contains</code> on a list checks each item, O(n), and it runs n times. Using a <code>Set</code> would make each check O(1) and the whole thing O(n).</p></div>
+
+<h2>What Quill's collections cost</h2>
+<table>
+<tr><th>Operation</th><th><code>List</code></th><th><code>Map</code> / <code>Set</code></th></tr>
+<tr><td>get or set by index</td><td>O(1)</td><td>—</td></tr>
+<tr><td><code>add</code> at the end</td><td>O(1) on average</td><td>O(1) on average</td></tr>
+<tr><td><code>insert(0, x)</code> / <code>removeAt(0)</code></td><td>O(n): everything shifts</td><td>—</td></tr>
+<tr><td><code>pop()</code></td><td>O(1)</td><td>—</td></tr>
+<tr><td><code>contains</code> / <code>indexOf</code> / <code>has</code></td><td>O(n)</td><td>O(1) on average</td></tr>
+<tr><td><code>sort()</code></td><td>O(n log n)</td><td>—</td></tr>
+</table>
+<p>“On average” matters. A list doubles its storage when it fills up, which occasionally costs O(n), but spread over all the adds it's O(1) each. This is called <dfn>amortised</dfn> cost. Maps are O(1) on average because of hashing, which you'll build yourself in lesson 39.</p>
+
+<h3>A hidden quadratic</h3>
+<p>Removing from the front of a list in a loop looks innocent:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        n = 5000
+        xs = new List[int]()
+        for i in range(n):
+            xs.add(i)
+        total = 0
+        moves = 0
+        while not xs.isEmpty():
+            moves += xs.size() - 1        # removeAt(0) shifts every other element
+            total += xs.removeAt(0)
+        print("total", total, "- elements shifted:", moves)
+
+        ys = new List[int]()
+        for i in range(n):
+            ys.add(i)
+        total = 0
+        while not ys.isEmpty():
+            total += ys.pop()             # nothing shifts
+        print("total", total, "- elements shifted: 0")
+</textarea>
+<p>Same answer, but the first loop moved over 12 million elements to remove just 5,000. Double n and it moves four times as many. If you need to take items from the front, use a queue (lesson 38), or process the list backwards.</p>
+
+<h2>Space complexity</h2>
+<p>Big-O also describes memory. The set version of “find a duplicate” is O(n) in time but also O(n) in extra space, while “compare all” uses O(1) extra space. Trading memory for speed is one of the most common decisions in programming, and usually the right call.</p>
+
+<h2>Best, worst and average</h2>
+<p>“Is 5 in this list?” takes one step if 5 is first, and n steps if it's missing. Big-O usually describes the <strong>worst case</strong>, because that's the one that bites. When people say a hash map is O(1), they mean the average case; a deliberately bad set of keys can make it slower.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Optimising before measuring. Big-O tells you how code scales, not whether it's your bottleneck at today's size.</li>
+<li>Ignoring the cost of calls inside loops: <code>contains</code>, <code>indexOf</code>, <code>insert(0, …)</code> and string <code>+</code> all do hidden work.</li>
+<li>Thinking O(1) means fast. It means the cost doesn't grow; it could still be slow.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Give the Big-O of each: (a) summing a list; (b) printing every pair of items; (c) looking up 100 keys in a map of n entries; (d) <code>for i in range(n): xs.insert(0, i)</code>.</p>
+<details><summary>Show answer</summary><p>(a) O(n); (b) O(n²); (c) O(1) per lookup, so O(100) = O(1) overall in terms of n; (d) O(n²), because each insert at the front is O(n).</p></details></li>
+<li><p>Rewrite this O(n²) “count items that appear in both lists” as O(n), and count the steps of each version for n = 2000.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        n = 2000
+        a = new List[int]()
+        b = new List[int]()
+        for i in range(n):
+            a.add(i * 2)
+            b.add(i * 3)
+        slow = 0
+        slowSteps = 0
+        for x in a:
+            for y in b:
+                slowSteps += 1
+                if x == y:
+                    slow += 1
+        bs = new Set[int]()
+        fastSteps = 0
+        for y in b:
+            bs.add(y)
+            fastSteps += 1
+        fast = 0
+        for x in a:
+            fastSteps += 1
+            if bs.has(x):
+                fast += 1
+        print(slow, "in", slowSteps, "steps;", fast, "in", fastSteps, "steps")
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why do we drop constants in Big-O?</summary><p>Big-O describes how cost grows for large inputs; constants and smaller terms stop mattering as n grows.</p></details>
+<details><summary>What's the cost of <code>has</code> on a Set versus <code>contains</code> on a List?</summary><p>O(1) on average versus O(n).</p></details>
+<details><summary>What does “amortised O(1)” mean for <code>List.add</code>?</summary><p>An occasional add is expensive (when storage doubles), but averaged over many adds each is constant time.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Count steps, not seconds; watch how the count grows with n.</li>
+<li>O(1) &lt; O(log n) &lt; O(n) &lt; O(n log n) &lt; O(n²) &lt; O(2ⁿ).</li>
+<li>Nested loops multiply; sequential loops add; halving gives log n.</li>
+<li>Know your collections: list search is O(n), map and set lookups are O(1) on average.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

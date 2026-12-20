@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Start here</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="00-start">
+<main><article>
+<h1>Start here: what Quill is and how this course works</h1>
+<p class="lede">Welcome! This course teaches you to program, using a language called Quill. You don't need to install anything or know anything about programming. By the end you'll be writing real programs with classes, collections and threads, and you'll know how your code becomes machine instructions.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Find out what a programming language is, and what makes Quill different.</li>
+<li>Run your very first Quill program, right on this page.</li>
+<li>Learn how the lessons are laid out, and how to get the most from them.</li>
+</ul><p class="time">About 10 minutes.</p></section>
+
+<h2>What is programming?</h2>
+<p>A computer does exactly what it's told, very fast, and nothing else. A <dfn>program</dfn> is a list of instructions written down precisely enough for a computer to follow. A <dfn>programming language</dfn> is the set of words and rules you use to write those instructions.</p>
+<p>Computers really understand only <dfn>machine code</dfn>: long runs of numbers that mean things like “add these two values” or “jump to instruction 4,021”. Nobody wants to write that by hand. So we write in a language people can read, and a program called a <dfn>compiler</dfn> translates it into machine code.</p>
+<div class="callout analogy"><span class="label">Analogy</span>
+<p>Think of a recipe written in English, and a kitchen robot that only understands numbered motor commands. The compiler is the translator who turns “fold in the flour gently” into the exact motor commands. You write the recipe; the translator does the tedious part.</p></div>
+
+<h2>Meet Quill</h2>
+<p>Quill is a small language that's designed to be easy to read and hard to misuse:</p>
+<ul>
+<li><strong>Readable.</strong> It looks a lot like Python: blocks are shown by indentation, with no curly braces or semicolons.</li>
+<li><strong>Statically typed.</strong> Every value has a <dfn>type</dfn> (a whole number, some text, and so on), and the compiler checks that you use them sensibly <em>before</em> the program runs. Many mistakes become a clear message instead of a mysterious crash.</li>
+<li><strong>Class-based.</strong> All code lives inside <dfn>classes</dfn>. You'll learn what that means gradually; at first it's just a couple of lines you copy at the top.</li>
+<li><strong>Compiled to native code.</strong> Quill goes through <a href="https://llvm.org">LLVM</a>, the same compiler toolkit used by Swift, Rust and Clang, so finished programs run at full machine speed. It can even build programs that run with no operating system at all (you'll do that in the last part of this course).</li>
+<li><strong>Safe memory, automatically.</strong> You never free memory by hand. Quill counts references and frees things the moment they're no longer used.</li>
+</ul>
+
+<h2>Your first run</h2>
+<p>Below is a complete Quill program. Press <strong>▶ Run</strong>.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print("Hello! This program was compiled in your browser.")
+</textarea>
+<p class="engine-note">The first run takes a few seconds while your browser downloads the compiler (about 10 MB, kept in its cache afterwards). After that, runs are almost instant.</p>
+<p>You just compiled and ran a program. You'll learn what every word means in the next lesson. For now, try changing the text between the quotes and running it again.</p>
+
+<div class="callout tip"><span class="label">How does this work without installing anything?</span>
+<p>The page runs the real Quill compiler, the same <code>quill.py</code> you'd install on your computer, inside your browser using <a href="https://pyodide.org">Pyodide</a>. The compiler produces LLVM IR, a portable low-level form of your program. On your own machine, LLVM's <code>clang</code> would turn that into machine code. Here, a small engine written for this course runs the LLVM IR directly instead. Your code never leaves your computer.</p></div>
+
+<h2>How the lessons work</h2>
+<p>Each lesson is built from the same pieces, so you'll quickly know your way around:</p>
+<ul>
+<li><strong>Goals</strong> at the top tell you what you'll be able to do by the end.</li>
+<li><strong>Live editors</strong> hold code you can change and run. They're the real editor from VS Code, so you get syntax colours and auto-indent. Red squiggles appear under mistakes as you type, and errors come with a plain-English 💡 explanation. <strong>Reset</strong> puts the original code back, so experiment freely: you can't break anything.</li>
+<li><strong>Try it</strong> boxes suggest small changes to make. Do them! Changing code and predicting what happens is how programming really sticks.</li>
+<li><strong>Quizzes</strong> check your understanding. Wrong answers are fine: you'll see why.</li>
+<li><strong>Exercises</strong> at the end ask you to write something yourself. Each has an answer you can reveal once you've had a go.</li>
+<li><strong>Checkpoint</strong> questions help you check you're ready to move on.</li>
+</ul>
+<p>Use <strong>Mark lesson complete</strong> at the bottom of each lesson to track your progress. It's saved in this browser only.</p>
+
+<div class="quiz"><p>What does a compiler do?</p>
+<button>It runs your program line by line as you type</button><button data-correct>It translates code people can read into a form the machine can run</button><button>It finds bugs and fixes them for you</button>
+<p class="why">A compiler translates. Quill's compiler also checks your program for many mistakes before it runs, but it won't fix them: it tells you where they are, and you fix them.</p></div>
+
+<h2>Tips for learning to program</h2>
+<ul>
+<li><strong>Type the examples yourself</strong> sometimes, rather than only reading. Your fingers learn the shapes.</li>
+<li><strong>Read error messages.</strong> They feel scary at first, but they're the compiler trying to help. The line number tells you where to look.</li>
+<li><strong>Go slowly.</strong> Each lesson builds on the last. If something doesn't click, rerun the examples and change them until it does.</li>
+<li><strong>Take breaks.</strong> Lots of “aha” moments happen away from the screen.</li>
+</ul>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>A program is a precise list of instructions; a compiler translates it into something the machine can run.</li>
+<li>Quill is readable, statically typed, class-based, compiled through LLVM, and manages memory for you.</li>
+<li>Every editor on this site runs the real Quill compiler in your browser.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

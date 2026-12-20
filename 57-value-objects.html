@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Immutability and value objects</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="57-value-objects">
+<main><article>
+<h1>Immutability and value objects</h1>
+<p class="lede">Some of the nastiest bugs happen when an object is shared and one part of the program changes it while another part is still relying on it. Immutable objects can't change after they're created, so that whole class of bug disappears. Quill's strings already work this way. This lesson shows how to make your own classes behave the same.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>See how shared mutable objects cause bugs.</li>
+<li>Build immutable value objects: private fields, getters, “with” methods.</li>
+<li>Give value objects proper equality, ordering and text.</li>
+<li>Make defensive copies of collections.</li>
+<li>Replace primitive values (cents as <code>int</code>) with meaningful types (<code>Money</code>).</li>
+</ul><p class="time">About 50 minutes.</p></section>
+
+<h2>The shared-object bug</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Point:
+    x: int
+    y: int
+    def init(self, x: int, y: int):
+        self.x = x
+        self.y = y
+
+class Player:
+    name: str
+    pos: Point
+    def init(self, name: str, pos: Point):
+        self.name = name
+        self.pos = pos
+
+class Main:
+    static def main():
+        spawn = new Point(0, 0)
+        a = new Player("ada", spawn)
+        b = new Player("bo", spawn)          # both share one Point object
+        a.pos.x += 5                          # ada walks right...
+        print("ada at", a.pos.x, "- bo at", b.pos.x, "<- bo moved too!")
+</textarea>
+<p>Moving Ada moved Bo, because both point at the same object. Nothing is wrong with any single line; the bug is the sharing. If <code>Point</code> couldn't be changed, sharing it would be completely safe.</p>
+
+<h2>Making a value object</h2>
+<ul>
+<li>Fields are <code>private</code>, set only in <code>init</code>.</li>
+<li>Read access is through getter methods.</li>
+<li>“Changing” returns a <em>new</em> object: <code>p.withX(5)</code>, <code>p.plus(q)</code>, like <code>s.upper()</code> returns a new string.</li>
+</ul>
+<textarea class="code" data-lang="quill" data-module="point.ql">
+class Point:
+    private px: int
+    private py: int
+    def init(self, x: int, y: int):
+        self.px = x
+        self.py = y
+    def x(self) -> int:
+        return self.px
+    def y(self) -> int:
+        return self.py
+    def withX(self, x: int) -> Point:
+        return new Point(x, self.py)
+    def plus(self, o: Point) -> Point:
+        return new Point(self.px + o.px, self.py + o.py)
+    def equals(self, o: Point) -> bool:
+        return o != null and self.px == o.px and self.py == o.py
+    def compareTo(self, o: Point) -> int:
+        if self.px != o.px:
+            return self.px - o.px
+        return self.py - o.py
+    def key(self) -> str:
+        return str(self.px) + "," + str(self.py)
+    def toString(self) -> str:
+        return "(" + str(self.px) + ", " + str(self.py) + ")"
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring point
+
+class Player:
+    name: str
+    pos: Point
+    def init(self, name: str, pos: Point):
+        self.name = name
+        self.pos = pos
+
+class Main:
+    static def main():
+        spawn = new Point(0, 0)
+        a = new Player("ada", spawn)
+        b = new Player("bo", spawn)
+        a.pos = a.pos.plus(new Point(5, 0))    # a new Point; spawn is untouched
+        print("ada at", a.pos, "- bo at", b.pos, "- spawn", spawn)
+</textarea>
+<p>Try writing <code>a.pos.px += 5</code>: it's a compile error, because <code>px</code> is private. The only way to “move” is to make a new point and assign it, which affects just that one player.</p>
+
+<h2>Equality</h2>
+<p>For objects, <code>==</code> means “same object”. For value objects you usually mean “same value”, so write an <code>equals</code> method. Two different <code>Point(1, 2)</code> objects should be equal:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring point
+
+class Main:
+    static def main():
+        a = new Point(1, 2)
+        b = new Point(1, 2)
+        print("a == b:", a == b, "   a.equals(b):", a.equals(b))
+        pts = [new Point(3, 1), new Point(1, 2), new Point(1, 1)]
+        pts.sort()                               # uses compareTo
+        line = ""
+        for p in pts:
+            line += str(p) + " "
+        print(line)
+        visited = new Set[str]()                 # sets compare objects by identity, so use the key
+        visited.add(new Point(1, 2).key())
+        print("visited (1,2)?", visited.has(b.key()))
+</textarea>
+<div class="callout"><span class="label">Keys for maps and sets</span><p>Quill's <code>Map</code> and <code>Set</code> compare objects by identity. To use a value object as a key, store its <code>key()</code> string instead (lesson 39 explained why). This is safe precisely <em>because</em> the object is immutable: its key can never change while it's in the map.</p></div>
+
+<div class="quiz"><p>Why is it dangerous to use a <em>mutable</em> object's contents as a map key?</p>
+<button>Maps can't hold objects</button><button data-correct>If the object changes after insertion, it's filed under the old key and can't be found</button><button>It uses too much memory</button>
+<p class="why">The entry stays in the bucket for the old value. Immutable keys avoid this completely.</p></div>
+
+<h2>Defensive copies</h2>
+<p>Private fields aren't enough if a field is a list that the caller still holds, or that a getter hands out:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Team:
+    private members: List[str]
+    def init(self, members: List[str]):
+        self.members = members.copy()          # copy on the way in
+    def roster(self) -> List[str]:
+        return self.members.copy()             # copy on the way out
+    def size(self) -> int:
+        return self.members.size()
+
+class Main:
+    static def main():
+        names = ["ada", "bo"]
+        t = new Team(names)
+        names.add("mallory")                   # changes the caller's list only
+        r = t.roster()
+        r.clear()                              # changes the copy only
+        print("team size:", t.size())
+</textarea>
+<p>Copies cost time and memory, so make them at boundaries (constructors and getters of objects that must stay consistent), not everywhere.</p>
+
+<h2>Replace primitives with types</h2>
+<p>Representing money as an <code>int</code> of cents works, until someone adds dollars to cents, or euros to pounds. A small value class makes those mistakes impossible, and gives the rules (rounding, formatting) one home:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Money:
+    private cents: int
+    private currency: str
+    def init(self, cents: int, currency: str):
+        self.cents = cents
+        self.currency = currency
+    static def of(units: int, cents: int, currency: str) -> Money:
+        return new Money(units * 100 + cents, currency)
+    def plus(self, o: Money) -> Money:
+        if o.currency != self.currency:
+            throw new Error("can't add " + o.currency + " to " + self.currency)
+        return new Money(self.cents + o.cents, self.currency)
+    def times(self, n: int) -> Money:
+        return new Money(self.cents * n, self.currency)
+    def split(self, ways: int) -> List[Money]:      # no cent lost or invented
+        out = new List[Money]()
+        base = self.cents / ways
+        extra = self.cents % ways
+        for i in range(ways):
+            c = base
+            if i < extra:
+                c += 1
+            out.add(new Money(c, self.currency))
+        return out
+    def toString(self) -> str:
+        return self.currency + " " + str(self.cents / 100) + "." + str(self.cents % 100).padLeft(2, "0")
+
+class Main:
+    static def main():
+        lunch = Money.of(12, 50, "GBP").plus(Money.of(3, 20, "GBP"))
+        print("lunch:", lunch, " for 4:", lunch.times(4))
+        line = ""
+        for share in Money.of(10, 0, "GBP").split(3):
+            line += str(share) + "  "
+        print("split 3 ways:", line)
+        try:
+            lunch.plus(Money.of(5, 0, "EUR"))
+        catch Error as e:
+            print(e.message)
+</textarea>
+
+<h2>Immutability and threads</h2>
+<p>Lesson 27 said data that nobody changes can be shared between threads without locks. Immutable objects are exactly that. Build them, hand them to as many threads as you like, and there's nothing to race on.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Private fields of type <code>List</code> handed out directly by a getter: callers can change your internals.</li>
+<li>“With” methods that modify <code>self</code> and return it, instead of returning a new object.</li>
+<li>Using <code>==</code> on value objects when you mean <code>equals</code>.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write an immutable <code>DateRange</code> (start day, end day) with <code>overlaps(other)</code>, <code>length()</code> and <code>shift(days)</code>, rejecting end &lt; start in <code>init</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class DateRange:
+    private s: int
+    private e: int
+    def init(self, s: int, e: int):
+        if e < s:
+            throw new Error("end before start")
+        self.s = s
+        self.e = e
+    def length(self) -> int:
+        return self.e - self.s + 1
+    def overlaps(self, o: DateRange) -> bool:
+        return self.s <= o.e and o.s <= self.e
+    def shift(self, d: int) -> DateRange:
+        return new DateRange(self.s + d, self.e + d)
+
+class Main:
+    static def main():
+        a = new DateRange(1, 5)
+        b = new DateRange(4, 9)
+        print(a.length(), a.overlaps(b), a.shift(10).overlaps(b))
+</textarea></details></li>
+<li><p>Add <code>minus</code> and <code>isNegative</code> to <code>Money</code>.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>How does an immutable object “change”?</summary><p>It doesn't; methods return a new object with the new value.</p></details>
+<details><summary>When do you need a defensive copy?</summary><p>When a mutable collection crosses into or out of an object whose consistency depends on it.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Shared mutable objects cause action-at-a-distance bugs.</li>
+<li>Value objects: private fields, getters, methods returning new objects.</li>
+<li>Write <code>equals</code>, <code>compareTo</code>, <code>toString</code> and a <code>key()</code> for maps.</li>
+<li>Copy collections at boundaries; wrap primitives like money in types.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

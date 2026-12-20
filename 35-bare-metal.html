@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Writing an operating system kernel</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="35-bare-metal">
+<main><article>
+<h1>Writing an operating system kernel</h1>
+<p class="lede">Every program you've written so far ran on top of an operating system, which handled the screen, the keyboard and memory for it. Now you'll remove the operating system entirely. With the <code>x86_64-bare</code> target, a Quill program <em>is</em> the operating system: the boot loader hands it the CPU, and nothing else is running.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Understand what happens between pressing the power button and <code>main</code>.</li>
+<li>Build and boot a kernel in the QEMU emulator with <code>quill boot</code>.</li>
+<li>Drive the hardware: the VGA text screen, I/O ports, the keyboard and the CPU.</li>
+<li>Simulate a text-mode screen in raw memory, right here in the browser.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>From power button to main</h2>
+<ol>
+<li><strong>Firmware</strong> (BIOS or UEFI) tests the hardware and loads a boot loader.</li>
+<li><strong>The boot loader</strong> (GRUB, or QEMU's built-in loader) finds a <dfn>Multiboot</dfn> header in your kernel file, loads it at 1 MiB in memory, and jumps to it. The CPU is still in old 32-bit mode.</li>
+<li><strong>Quill's boot stub</strong> (<code>boot/boot.S</code>, in assembly) checks the CPU supports 64-bit mode, builds page tables, switches to 64-bit <dfn>long mode</dfn>, turns on floating point, and installs handlers so a crash prints a message instead of rebooting.</li>
+<li><strong>A small runtime</strong> (<code>boot/rt.c</code>) starts the serial port, clears the screen, sets up a heap in the RAM the loader reported, and calls your <code>main</code>.</li>
+</ol>
+<p>After that, it's all Quill: classes, lists, maps, strings, exceptions and reference counting work exactly as they do on your desktop. The runtime provides the handful of C functions Quill needs (memory, printing) written for the bare machine.</p>
+
+<h2>Booting your first kernel</h2>
+<p>You'll need clang, <code>ld.lld</code> and QEMU (<code>brew install lld qemu</code> on macOS, <code>sudo apt install lld qemu-system-x86</code> on Debian/Ubuntu).</p>
+<textarea class="code" data-lang="quill" data-file="kernel.ql">
+bring std.bare
+
+class Main:
+    static def main():
+        Screen.clear()
+        Screen.text(28, 10, "Hello from Quill OS", Screen.colour(15, 1))
+        print("RAM:", Cpu.memory() / 1048576, "MiB")
+        print("fib(40) =", Main.fib(40))
+
+    static def fib(n: int) -> int:
+        a = 0
+        b = 1
+        for i in range(n):
+            t = a + b
+            a = b
+            b = t
+        return a
+</textarea>
+<textarea class="code" data-lang="sh">
+$ quill boot kernel.ql
+RAM: 511 MiB
+fib(40) = 102334155
+
+[quill: kernel finished; halted]
+
+$ quill boot kernel.ql --gui                    # see the VGA screen in a window
+$ quill build kernel.ql --target x86_64-bare    # kernel.elf, a Multiboot kernel
+$ quill build kernel.ql --target x86_64-bare --iso   # kernel.iso, bootable by GRUB
+</textarea>
+<p><code>print</code> writes to both the VGA screen and the serial port, and <code>quill boot</code> shows the serial port in your terminal. Its exit code is the kernel's: 0 when <code>main</code> returns, 1 for an uncaught exception, 3 for a CPU fault. That means kernels can be tested automatically, like any program.</p>
+
+<h2>The text screen</h2>
+<p>In text mode, the screen is 80 columns by 25 rows, and it lives in memory at address <code>0xB8000</code>. Each cell is 2 bytes: the character, then an <dfn>attribute</dfn> byte whose low 4 bits are the foreground colour and high 4 bits the background. Writing to that memory changes the screen instantly. This is called <dfn>memory-mapped I/O</dfn>.</p>
+<pre>  0xB8000: [ 'H' ][ 0x1F ][ 'i' ][ 0x1F ] ...     0x1F = white (F) on blue (1)
+            cell (0,0)      cell (1,0)</pre>
+<p>We can't write to real video memory from a browser tab, but we can simulate it exactly: allocate 80×25×2 bytes with <code>Mem</code>, write characters and attributes the same way a kernel would, then “display” it.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring unsafe
+bring std.text
+
+class Vga:
+    base: int
+    def init(self):
+        self.base = Mem.zalloc(80 * 25 * 2)        # like the memory at 0xB8000
+    def deinit(self):
+        Mem.free(self.base)
+
+    static def attr(fg: int, bg: int) -> int:
+        return (bg << 4) | fg
+
+    def put(self, x: int, y: int, ch: str, attr: int):
+        cell = self.base + (y * 80 + x) * 2
+        Mem.write8(cell, ch.byteAt(0))
+        Mem.write8(cell + 1, attr)
+
+    def text(self, x: int, y: int, s: str, attr: int):
+        for i in range(s.length()):
+            self.put(x + i, y, s.charAt(i), attr)
+
+    def show(self, rows: int):                     # render the first rows as text
+        for y in range(rows):
+            line = ""
+            for x in range(40):
+                c = Mem.read8(self.base + (y * 80 + x) * 2)
+                if c == 0:
+                    line += "."
+                else:
+                    line += Text.chr(c)
+            print(line)
+
+class Main:
+    static def main():
+        v = new Vga()
+        v.text(0, 0, "QuillOS 0.1", Vga.attr(15, 1))
+        v.text(2, 2, "> hello, hardware", Vga.attr(10, 0))
+        v.show(4)
+        a = Mem.read8(v.base + 1)
+        print("attribute of cell (0,0):", a.toHex(), "fg", a & 0xF, "bg", a >> 4)
+</textarea>
+<p>On real hardware with <code>bring unsafe</code>, <code>Mem.write16(0xB8000, 0x1F41)</code> puts a white-on-blue <code>A</code> in the top-left corner. (Little-endian again: the low byte, <code>0x41</code>, is the character.) <code>std.bare</code>'s <code>Screen</code> class wraps this for you.</p>
+
+<h2>Talking to hardware: ports</h2>
+<p>x86 CPUs have a second address space just for devices: 65,536 <dfn>I/O ports</dfn>, reached with special instructions. <code>Port.out8(port, value)</code> writes a byte; <code>Port.in8(port)</code> reads one. The real-time clock, for example, is at ports <code>0x70</code> and <code>0x71</code>:</p>
+<textarea class="code" data-lang="quill">
+bring std.bare
+
+class Rtc:
+    static def read(register: int) -> int:
+        Port.out8(0x70, register)       # choose a register
+        return Port.in8(0x71)           # read it
+
+    static def bcd(v: int) -> int:      # the clock stores 42 as 0x42
+        return (v >> 4) * 10 + (v & 0xF)
+
+class Main:
+    static def main():
+        h = Rtc.bcd(Rtc.read(4))
+        m = Rtc.bcd(Rtc.read(2))
+        s = Rtc.bcd(Rtc.read(0))
+        print("the hardware clock says", h, ":", m, ":", s)
+</textarea>
+<p>That <code>bcd</code> conversion is bit manipulation from lesson 22 in real use: the clock chip stores each decimal digit in its own 4 bits.</p>
+
+<h2>std.bare</h2>
+<table>
+<tr><th>Class</th><th>Gives you</th></tr>
+<tr><td><code>Screen</code></td><td><code>clear</code>, <code>put</code>, <code>get</code>, <code>text</code>, <code>fill</code>, <code>colour(fg, bg)</code>, <code>cursor</code>, <code>WIDTH()</code>, <code>HEIGHT()</code></td></tr>
+<tr><td><code>Keyboard</code></td><td><code>poll()</code>: the next key, or −1 if none</td></tr>
+<tr><td><code>Serial</code></td><td><code>write(s)</code>, <code>read()</code> on COM1</td></tr>
+<tr><td><code>Port</code></td><td><code>in8/16/32</code>, <code>out8/16/32</code></td></tr>
+<tr><td><code>Cpu</code></td><td><code>ticks()</code>, <code>sleep(ms)</code>, <code>halt()</code>, <code>pause()</code>, <code>memory()</code>, <code>reboot()</code>, <code>powerOff()</code></td></tr>
+</table>
+<p>A file that brings <code>std.bare</code> only builds for the bare target, so hardware code can't end up in a desktop build by accident.</p>
+
+<h2>A tiny shell</h2>
+<p>An operating system needs a way to talk to the user. Here's the core of a kernel shell. The command logic is ordinary Quill, so you can test it in the browser by feeding it lines. On bare metal, the same loop reads from the keyboard.</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="help\necho hello kernel\nfib 50\nhistory\nhalt">
+bring std.console
+
+class Shell:
+    history: List[str]
+    def init(self):
+        self.history = new List[str]()
+
+    static def fib(n: int) -> int:
+        a = 0
+        b = 1
+        for i in range(n):
+            t = a + b
+            a = b
+            b = t
+        return a
+
+    def run(self, line: str) -> bool:
+        self.history.add(line)
+        words = line.trim().split(" ")
+        cmd = words[0]
+        if cmd == "help":
+            print("commands: help, echo TEXT, fib N, history, halt")
+        elif cmd == "echo":
+            rest = new List[str]()
+            for i in range(1, words.size()):
+                rest.add(words[i])
+            print(" ".join(rest))
+        elif cmd == "fib" and words.size() == 2:
+            n = words[1].toInt()
+            print("fib(" + str(n) + ") = " + str(Shell.fib(n)))
+        elif cmd == "history":
+            for i in range(self.history.size()):
+                print(" ", i + 1, self.history[i])
+        elif cmd == "halt":
+            print("bye")
+            return false
+        else:
+            print("unknown command:", cmd)
+        return true
+
+class Main:
+    static def main():
+        print("QuillOS booted. Type help.")
+        sh = new Shell()
+        running = true
+        while running:
+            line = Console.ask("quill> ")
+            if line == null:
+                break
+            print(line)
+            running = sh.run(line)
+</textarea>
+<p>The Quill repository's <code>examples/kernel/main.ql</code> is a fuller version with a title bar, colours, memory and timer commands, and reboot. Boot it with <code>quill boot examples/kernel/main.ql --gui</code>.</p>
+
+<div class="quiz"><p>On bare metal there's no operating system. What happens when your kernel calls <code>print</code>?</p>
+<button>Nothing, because there's no terminal</button><button data-correct>Quill's bare runtime writes to VGA memory and the serial port itself</button><button>The boot loader prints it</button>
+<p class="why">The freestanding runtime (<code>rt.c</code>) implements printing by writing directly to the screen's memory and the COM1 port.</p></div>
+
+<h2>What's missing, and what you could build</h2>
+<p>Quill's bare target runs on one CPU with no scheduler: <code>Thread.start()</code> runs a thread to completion, and input and timers are polled rather than interrupt-driven. There's no file system, network or USB. Those are exactly the projects operating system courses are made of, and you can write them in Quill with <code>Port</code>, <code>Mem</code> and <code>native source</code> C files for anything assembly-level.</p>
+<p>The <code>--iso</code> image boots real PCs (BIOS, or UEFI with legacy boot enabled). Write it to a USB stick, and your Quill program is the only software running on the machine.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Forgetting <code>ld.lld</code> or QEMU: <code>quill boot</code> tells you which is missing.</li>
+<li>Busy-waiting with an empty loop. Use <code>Cpu.pause()</code> inside polling loops, or <code>Cpu.halt()</code> when there's nothing to do.</li>
+<li>Expecting threads to run in parallel on bare metal. They run one after another.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Extend the simulated <code>Vga</code> with <code>fill(x, y, w, h, ch, attr)</code> and <code>box(x, y, w, h, attr)</code> that draws a border with <code>+</code>, <code>-</code> and <code>|</code>. Draw a window with a title.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring unsafe
+bring std.text
+
+class Vga:
+    base: int
+    def init(self):
+        self.base = Mem.zalloc(80 * 25 * 2)
+    def deinit(self):
+        Mem.free(self.base)
+    def put(self, x: int, y: int, ch: str, attr: int):
+        cell = self.base + (y * 80 + x) * 2
+        Mem.write8(cell, ch.byteAt(0))
+        Mem.write8(cell + 1, attr)
+    def fill(self, x: int, y: int, w: int, h: int, ch: str, attr: int):
+        for j in range(h):
+            for i in range(w):
+                self.put(x + i, y + j, ch, attr)
+    def box(self, x: int, y: int, w: int, h: int, attr: int):
+        for i in range(w):
+            self.put(x + i, y, "-", attr)
+            self.put(x + i, y + h - 1, "-", attr)
+        for j in range(h):
+            self.put(x, y + j, "|", attr)
+            self.put(x + w - 1, y + j, "|", attr)
+        self.put(x, y, "+", attr)
+        self.put(x + w - 1, y, "+", attr)
+        self.put(x, y + h - 1, "+", attr)
+        self.put(x + w - 1, y + h - 1, "+", attr)
+    def show(self, rows: int, cols: int):
+        for y in range(rows):
+            line = ""
+            for x in range(cols):
+                c = Mem.read8(self.base + (y * 80 + x) * 2)
+                if c == 0:
+                    line += " "
+                else:
+                    line += Text.chr(c)
+            print(line)
+
+class Main:
+    static def main():
+        v = new Vga()
+        v.box(1, 1, 24, 6, 0x1F)
+        v.fill(2, 2, 22, 4, ".", 0x17)
+        msg = " Quill "
+        for i in range(msg.length()):
+            v.put(9 + i, 1, msg.charAt(i), 0x1E)
+        v.show(8, 27)
+</textarea></details></li>
+<li><p>Add an <code>add A B</code> command and a <code>clear</code> command (which clears the history) to the shell.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Where is the VGA text screen in memory, and how big is each cell?</summary><p>At <code>0xB8000</code>; each cell is 2 bytes, a character and an attribute.</p></details>
+<details><summary>What switches the CPU from 32-bit to 64-bit mode?</summary><p>Quill's assembly boot stub, after setting up page tables.</p></details>
+<details><summary>What do <code>Port.in8</code> and <code>Port.out8</code> do?</summary><p>Read and write bytes on the x86 I/O port bus, used to talk to devices such as the clock.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>quill boot</code> builds a Multiboot kernel and runs it in QEMU; <code>--iso</code> makes a bootable image.</li>
+<li>The boot stub enters 64-bit mode; a freestanding runtime then calls <code>main</code>.</li>
+<li>The whole language works; <code>std.bare</code> exposes the screen, ports, keyboard and CPU.</li>
+<li>Hardware is controlled through memory-mapped I/O and I/O ports.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

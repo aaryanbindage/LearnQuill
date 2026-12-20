@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Games in the terminal</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="65-terminal-games">
+<main><article>
+<h1>Games in the terminal</h1>
+<p class="lede">Games are a great test of everything you've learned: state, input, rules, rendering, and often some AI. This lesson builds two complete terminal games, a tic-tac-toe opponent that never loses and a small dungeon crawler with chasing monsters, and the architecture that keeps game code tidy.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Structure a game as a loop of input, update and render.</li>
+<li>Separate game rules from display, so both can be tested and changed.</li>
+<li>Write a perfect tic-tac-toe AI with minimax.</li>
+<li>Build a turn-based dungeon game with BFS-chasing monsters and seeded levels.</li>
+<li>Redraw a full screen in your own terminal.</li>
+</ul><p class="time">About 75 minutes.</p></section>
+
+<h2>The game loop</h2>
+<p>Almost every game has the same skeleton:</p>
+<textarea class="code" data-lang="text">
+set up the world
+while the game isn't over:
+    read input            (a key, a command, a mouse click)
+    update the world      (apply the rules: move, collide, score)
+    render                (draw the world as it is now)
+show the result
+</textarea>
+<p>Keep the three steps apart. The <strong>world</strong> object knows the rules and nothing about the screen; the <strong>renderer</strong> turns a world into text; the <strong>loop</strong> connects them to input. Then you can test rules without a screen, swap the plain renderer for a coloured one, or drive the game from a file of moves, which is exactly how this page runs games: the moves come from the example's input.</p>
+
+<h2>Tic-tac-toe with a perfect opponent</h2>
+<p>First the rules, in a class with no printing at all:</p>
+<textarea class="code" data-lang="quill" data-module="ttt.ql">
+class Board:
+    cells: Array[str]
+    def init(self):
+        self.cells = new Array[str](9)
+        for i in range(9):
+            self.cells[i] = " "
+
+    def free(self, i: int) -> bool:
+        return i >= 0 and i < 9 and self.cells[i] == " "
+
+    def winner(self) -> str:         # "X", "O", "draw" or "" (still playing)
+        lines = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 3, 6, 1, 4, 7, 2, 5, 8, 0, 4, 8, 2, 4, 6]
+        k = 0
+        while k < lines.size():
+            a = self.cells[lines[k]]
+            if a != " " and a == self.cells[lines[k + 1]] and a == self.cells[lines[k + 2]]:
+                return a
+            k += 3
+        for i in range(9):
+            if self.cells[i] == " ":
+                return ""
+        return "draw"
+
+    def show(self) -> str:
+        rows = new List[str]()
+        for r in range(3):
+            cs = new List[str]()
+            for c in range(3):
+                i = r * 3 + c
+                if self.cells[i] == " ":
+                    cs.add(str(i + 1))           # show the number to type
+                else:
+                    cs.add(self.cells[i])
+            rows.add(" " + " | ".join(cs))
+        return "\n---+---+---\n".join(rows)
+</textarea>
+<p>Now the AI. <dfn>Minimax</dfn> imagines every possible continuation of the game. On the AI's turn it picks the move with the best outcome; on the opponent's turn it assumes the opponent picks the move that's worst for the AI. Scoring wins higher when they come sooner makes it play crisply. It's backtracking (lesson 46): try a move, recurse, undo.</p>
+<textarea class="code" data-lang="quill" data-module="ai.ql">
+bring ttt
+
+class AI:
+    nodes: int
+
+    def score(self, b: Board, me: str, turn: str, depth: int) -> int:
+        self.nodes += 1
+        w = b.winner()
+        if w == me:
+            return 10 - depth
+        if w == "draw":
+            return 0
+        if w != "":
+            return depth - 10
+        other = "X"
+        if turn == "X":
+            other = "O"
+        best = -100
+        if turn != me:
+            best = 100
+        for i in range(9):
+            if b.free(i):
+                b.cells[i] = turn
+                s = self.score(b, me, other, depth + 1)
+                b.cells[i] = " "                     # undo
+                if turn == me and s > best:
+                    best = s
+                if turn != me and s < best:
+                    best = s
+        return best
+
+    def choose(self, b: Board, me: str) -> int:
+        other = "X"
+        if me == "X":
+            other = "O"
+        bestMove = -1
+        best = -100
+        for i in range(9):
+            if b.free(i):
+                b.cells[i] = me
+                s = self.score(b, me, other, 1)
+                b.cells[i] = " "
+                if s > best:
+                    best = s
+                    bestMove = i
+        return bestMove
+</textarea>
+<p>Play it. You're X and move first; type a square number per line. The input below plays a decent game. Edit it and try to win (you can't).</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="5\n3\n4\n8\n9">
+bring std.console
+bring ttt
+bring ai
+
+class Main:
+    static def main():
+        b = new Board()
+        ai = new AI()
+        while b.winner() == "":
+            print(b.show())
+            line = Console.ask("your move (1-9): ")
+            if line == null:
+                print("\n(no more input)")
+                return
+            print(line)
+            m = line.trim().toInt() - 1
+            if not b.free(m):
+                print("that square isn't free")
+                continue
+            b.cells[m] = "X"
+            if b.winner() != "":
+                break
+            ai.nodes = 0
+            c = ai.choose(b, "O")
+            b.cells[c] = "O"
+            print("computer plays", c + 1, "(looked at " + str(ai.nodes) + " positions)")
+            print()
+        print(b.show())
+        w = b.winner()
+        if w == "draw":
+            print("a draw: the best you can do against perfect play")
+        else:
+            print(w, "wins!")
+</textarea>
+<p>The first reply examines thousands of positions; later ones far fewer, as the board fills. Tic-tac-toe is small enough to search completely. Chess isn't: chess programs search a few moves deep, score positions with a heuristic, and prune hopeless branches (<dfn>alpha-beta pruning</dfn>).</p>
+
+<div class="quiz"><p>When minimax looks at the opponent's move, what does it assume?</p>
+<button>The opponent moves randomly</button><button data-correct>The opponent picks the move that's worst for the AI</button><button>The opponent copies the AI</button>
+<p class="why">Assuming the best possible opponent means the AI's choice is safe against any opponent.</p></div>
+
+<h2>A dungeon crawler</h2>
+<p>Now a game of our own design: <strong>Gem Delve</strong>. You (<code>@</code>) explore a cave, collect every gem (<code>*</code>) and reach the exit (<code>&gt;</code>). Monsters (<code>M</code>) guard the cave; come within 5 steps and they chase you by the shortest path, resting every third turn, so you can slowly outrun them. If one reaches you, you lose. Each move is a letter: <code>w a s d</code> for up, left, down, right, or <code>.</code> to wait.</p>
+<p>The world class owns the rules. Levels come from a seeded generator, so level 1 is always the same, and monsters use BFS (lesson 42) to chase you through the tunnels.</p>
+<textarea class="code" data-lang="quill" data-module="delve.ql">
+bring std.random
+
+class Delve:
+    w: int
+    h: int
+    walls: Array[bool]
+    gems: Set[int]
+    monsters: List[int]
+    player: int
+    exit: int
+    turns: int
+    state: str                       # "playing", "won", "caught"
+    message: str
+
+    def init(self, w: int, h: int, seed: int):
+        self.w = w
+        self.h = h
+        self.walls = new Array[bool](w * h)
+        self.gems = new Set[int]()
+        self.monsters = new List[int]()
+        self.state = "playing"
+        self.message = "find every gem, then the exit"
+        r = new Random(seed)
+        for i in range(w * h):        # border walls plus random rocks
+            x = i % w
+            y = i / w
+            self.walls[i] = x == 0 or y == 0 or x == w - 1 or y == h - 1 or r.nextInt(100) &lt; 18
+        self.player = self.carve(w + 1)
+        self.exit = self.carve(w * h - w - 2)
+        for k in range(4):
+            self.gems.add(self.carve(self.randomCell(r)))
+        for k in range(2):
+            self.monsters.add(self.carve(self.randomCell(r)))
+        self.connectAll()
+
+    def randomCell(self, r: Random) -&gt; int:
+        while true:
+            x = r.between(3, self.w - 2)
+            y = r.between(1, self.h - 2)
+            i = y * self.w + x
+            if i != self.player and i != self.exit and not self.gems.has(i):
+                return i
+
+    def carve(self, i: int) -&gt; int:
+        self.walls[i] = false
+        return i
+
+    def connectAll(self):            # dig straight tunnels so everything is reachable
+        targets = [self.exit]
+        for g in self.gems:
+            targets.add(g)
+        for t in targets:
+            x = self.player % self.w
+            y = self.player / self.w
+            while x != t % self.w:
+                x += (t % self.w - x).sign()
+                self.carve(y * self.w + x)
+            while y != t / self.w:
+                y += (t / self.w - y).sign()
+                self.carve(y * self.w + x)
+
+    def open(self, i: int) -&gt; bool:
+        return not self.walls[i]
+
+    # BFS outward from the goal: returns the first step of a shortest path,
+    # or from itself if the goal is more than range steps away
+    def stepToward(self, from: int, goal: int, range: int) -&gt; int:
+        prev = new Map[int, int]()
+        dist = new Map[int, int]()
+        prev[goal] = goal
+        dist[goal] = 0
+        q = [goal]
+        head = 0
+        while head &lt; q.size():
+            cur = q[head]
+            head += 1
+            if cur == from:
+                return prev[cur]
+            if dist[cur] &gt;= range:
+                continue
+            for d in [1, -1, self.w, -self.w]:
+                n = cur + d
+                if self.open(n) and not prev.has(n):
+                    prev[n] = cur
+                    dist[n] = dist[cur] + 1
+                    q.add(n)
+        return from                                        # too far, or no path: stay put
+
+    def move(self, key: str):
+        if self.state != "playing":
+            return
+        d = 0
+        if key == "w":
+            d = -self.w
+        elif key == "s":
+            d = self.w
+        elif key == "a":
+            d = -1
+        elif key == "d":
+            d = 1
+        elif key != ".":
+            self.message = "use w a s d to move, . to wait"
+            return
+        self.turns += 1
+        self.message = ""
+        if d != 0:
+            if self.open(self.player + d):
+                self.player += d
+            else:
+                self.message = "bump! a wall"
+        if self.gems.has(self.player):
+            self.gems.remove(self.player)
+            self.message = "a gem! " + str(self.gems.size()) + " to go"
+        if self.player == self.exit:
+            if self.gems.isEmpty():
+                self.state = "won"
+                return
+            self.message = "the exit is sealed until you hold every gem"
+        for k in range(self.monsters.size()):
+            if self.monsters[k] != self.player and self.turns % 3 != 0:   # monsters rest every third turn
+                nxt = self.stepToward(self.monsters[k], self.player, 5)   # they notice you within 5 steps
+                if not self.monsters.contains(nxt) or nxt == self.player:
+                    self.monsters[k] = nxt
+            if self.monsters[k] == self.player:
+                self.state = "caught"
+</textarea>
+<p>The renderer is separate, so the same world can be drawn plain (for tests and logs) or in colour:</p>
+<textarea class="code" data-lang="quill" data-module="view.ql">
+bring std.console
+bring delve
+
+class View:
+    static def draw(g: Delve, colour: bool) -> str:
+        rows = new List[str]()
+        for y in range(g.h):
+            row = new List[str]()
+            for x in range(g.w):
+                i = y * g.w + x
+                c = " "
+                col = -1
+                if i == g.player:
+                    c = "@"
+                    col = Console.yellow()
+                elif g.monsters.contains(i):
+                    c = "M"
+                    col = Console.red()
+                elif g.gems.has(i):
+                    c = "*"
+                    col = Console.cyan()
+                elif i == g.exit:
+                    c = ">"
+                    col = Console.green()
+                elif g.walls[i]:
+                    c = "#"
+                    col = Console.gray()
+                if colour and col >= 0:
+                    c = Console.paint(c, col)
+                row.add(c)
+            rows.add("".join(row))
+        status = "turn " + str(g.turns) + "  gems left " + str(g.gems.size())
+        if g.message != "":
+            status += "  - " + g.message
+        rows.add(status)
+        return "\n".join(rows)
+</textarea>
+<p>Here's level 1. Look at the map first (the input is just <code>.</code>, wait one turn):</p>
+<textarea class="code" data-lang="quill" data-run>
+bring delve
+bring view
+
+class Main:
+    static def main():
+        g = new Delve(24, 10, 1)
+        print(View.draw(g, false))
+</textarea>
+<p>And the full loop. Each line of input is a string of moves; the screen is drawn after each line. These moves win, by luring the exit's guard away before doubling back. Change them and find a faster route:</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="sssdsss\nddddwdww\nssddddd\ndddddddd\nwwwww\naa\naaaaass\nsss\nddddddd\ndssd">
+bring std.console
+bring delve
+bring view
+
+class Main:
+    static def main():
+        Console.init()
+        g = new Delve(24, 10, 1)
+        print(View.draw(g, true))
+        while g.state == "playing":
+            line = Console.ask("moves> ")
+            if line == null:
+                print("\n(out of moves)")
+                break
+            print(line)
+            for i in range(line.length()):
+                g.move(line.charAt(i))
+            print(View.draw(g, true))
+        if g.state == "won":
+            print(Console.bold("You escaped with every gem in " + str(g.turns) + " turns!"))
+        elif g.state == "caught":
+            print(Console.bold(Console.paint("A monster caught you on turn " + str(g.turns) + ".", Console.red())))
+</textarea>
+
+<h3>Testing the rules</h3>
+<p>Because the world doesn't print, it's easy to test (lesson 59). Build a world, apply moves, check the state:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring delve
+
+class Main:
+    static def main():
+        g = new Delve(24, 10, 1)
+        start = g.player
+        g.move("w")                             # into the border wall
+        print("bumping a wall leaves you in place:", g.player == start, "-", g.message)
+        g.move("x")
+        print("bad keys don't use a turn:", g.turns == 1)
+        g2 = new Delve(24, 10, 1)
+        print("same seed, same level:", g2.exit == g.exit and g2.gems.size() == 4)
+        reach = true
+        for gem in g.gems:
+            if g.stepToward(g.player, gem, 1000) == g.player:
+                reach = false
+        print("every gem reachable:", reach)
+</textarea>
+
+<h2>Full-screen play in your terminal</h2>
+<p>In a real terminal, redraw in place instead of scrolling: clear the screen, move the cursor home, draw, and read the next key. Build Gem Delve locally with this loop, and it feels like a proper game:</p>
+<textarea class="code" data-lang="quill">
+Console.init()
+Console.enterScreen()            # a separate screen, restored on exit
+Console.hideCursor()
+while g.state == "playing":
+    Console.moveTo(1, 1)
+    Console.write(View.draw(g, true))
+    Console.clearLine()
+    line = Console.readLine()    # type moves and press Enter
+    if line == null:
+        break
+    for i in range(line.length()):
+        g.move(line.charAt(i))
+Console.showCursor()
+Console.leaveScreen()
+</textarea>
+<textarea class="code" data-lang="sh">
+quill build -o delve main.ql && ./delve
+</textarea>
+<p>For real-time games (things move even when you don't press a key), you'd read the keyboard without waiting, using native bindings to the terminal (lesson 33) or the desktop apps of lesson 73. Turn-based games need nothing more than <code>readLine</code>.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Printing from inside the rules. Return state and messages; let the view print.</li>
+<li>Unseeded randomness in level generation: impossible to reproduce a bug report.</li>
+<li>Generating levels that can't be completed. Check (or guarantee) reachability.</li>
+<li>Forgetting to restore the terminal (cursor, screen) when the game ends or crashes; use <code>finally</code>.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Let the AI play itself: X and O both use minimax. Show that the result is always a draw.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring ttt
+bring ai
+
+class Main:
+    static def main():
+        b = new Board()
+        ai = new AI()
+        turn = "X"
+        while b.winner() == "":
+            b.cells[ai.choose(b, turn)] = turn
+            if turn == "X":
+                turn = "O"
+            else:
+                turn = "X"
+        print(b.show())
+        print("result:", b.winner())
+</textarea></details></li>
+<li><p>Add a level counter to Gem Delve: escaping loads level n+1 (seed n+1) with one more monster.</p></li>
+<li><p>Add alpha-beta pruning to <code>AI.score</code> (pass the best scores found so far, and stop searching a branch once it can't matter). How many fewer positions does the first move look at?</p></li>
+<li><p>Monsters that can't see you just stand still. Make them wander randomly instead (use the level's seeded <code>Random</code>, kept in a field).</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What are the three steps of a game loop?</summary><p>Read input, update the world, render.</p></details>
+<details><summary>Why keep rules and rendering in separate classes?</summary><p>Rules become testable without a screen, and you can change the display freely.</p></details>
+<details><summary>What does minimax assume about the opponent?</summary><p>That it always makes the move worst for you.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Input, update, render: keep them apart.</li>
+<li>Minimax searches the game tree; small games can be solved completely.</li>
+<li>Seeded generation plus BFS give fair, reproducible levels and smart monsters.</li>
+<li>The terminal can redraw in place for full-screen turn-based games.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

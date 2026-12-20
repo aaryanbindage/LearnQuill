@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project: a text adventure</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="p3-adventure">
+<main><article>
+<h1>Project: a text adventure</h1>
+<p class="lede">Before games had graphics, they had words. “You are standing in a small cave. Exits: north, east.” In this project you'll build a complete text adventure: rooms linked by exits, items to pick up, a locked door, a command parser and a way to win. It pulls together classes, maps, lists, input, exceptions and colour.</p>
+
+<section class="goals"><h2>In this project you will</h2><ul>
+<li>Model a world as objects that point at each other.</li>
+<li>Parse typed commands into verbs and nouns.</li>
+<li>Keep game state (location, inventory, locks) in one place.</li>
+<li>Use exceptions to report “you can't do that” cleanly.</li>
+</ul><p class="time">About 90 minutes.</p></section>
+
+<h2>Step 1: rooms and exits</h2>
+<p>A room has a name, a description and exits. An exit is a direction leading to another room, so a <code>Map[str, Room]</code> from direction to room is exactly right:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Room:
+    name: str
+    description: str
+    exits: Map[str, Room]
+
+    def init(self, name: str, description: str):
+        self.name = name
+        self.description = description
+        self.exits = new Map[str, Room]()
+
+    def connect(self, direction: str, other: Room, back: str):
+        self.exits[direction] = other
+        other.exits[back] = self
+
+    def describe(self) -> str:
+        dirs = self.exits.keys()
+        dirs.sort()
+        return self.name + "\n" + self.description + "\nExits: " + ", ".join(dirs)
+
+class Main:
+    static def main():
+        hall = new Room("Hall", "A dusty entrance hall.")
+        library = new Room("Library", "Shelves of mouldy books.")
+        hall.connect("north", library, "south")
+        print(hall.describe())
+        print()
+        print(hall.exits["north"].describe())
+</textarea>
+<p>We sort the exit names because map order is unspecified. A game that lists exits in a different order each run feels broken.</p>
+<div class="callout"><span class="label">A note on cycles</span><p><code>hall</code> points to <code>library</code> and <code>library</code> points back. That's a <dfn>reference cycle</dfn>, and in Quill cycles aren't freed automatically. For a game whose world lives until the program ends, that's fine. You'll learn exactly why, and how <code>weak</code> fixes it, in lessons 24 and 25.</p></div>
+
+<h2>Step 2: parsing commands</h2>
+<p>Players type things like <code>go north</code>, <code>take lamp</code> or just <code>n</code>. A small parser turns a line into a verb and an optional noun, and expands shortcuts:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Command:
+    verb: str
+    noun: str
+
+    def init(self, verb: str, noun: str):
+        self.verb = verb
+        self.noun = noun
+
+    static def parse(line: str) -> Command:
+        words = new List[str]()
+        for w in line.trim().lower().split(" "):
+            if not w.isEmpty() and w != "the":
+                words.add(w)
+        if words.isEmpty():
+            return new Command("", "")
+        short = {"n" -> "north", "s" -> "south", "e" -> "east", "w" -> "west"}
+        first = words[0]
+        if short.has(first):
+            return new Command("go", short[first])
+        if first == "north" or first == "south" or first == "east" or first == "west":
+            return new Command("go", first)
+        if words.size() == 1:
+            return new Command(first, "")
+        rest = new List[str]()
+        for i in range(1, words.size()):
+            rest.add(words[i])
+        return new Command(first, " ".join(rest))
+
+    def toString(self) -> str:
+        return "[" + self.verb + "] [" + self.noun + "]"
+
+class Main:
+    static def main():
+        for line in ["go north", "n", "Take the  brass lamp", "inventory", "  "]:
+            print(line.padRight(22, " "), Command.parse(line))
+</textarea>
+<p>Dropping “the” and extra spaces makes the game forgiving. Small touches like that are what make a parser feel smart.</p>
+
+<h2>Step 3: items and the player</h2>
+<p>Rooms hold items, and so does the player. An item has a name and a description. Moving an item is just removing it from one list and adding it to another. When something can't be done, we <code>throw</code> a <code>GameError</code> with a friendly message, and one <code>catch</code> in the main loop prints it.</p>
+<textarea class="code" data-lang="quill" data-run>
+class GameError < Error:
+    def init(self, message: str):
+        super.init(message)
+
+class Item:
+    name: str
+    description: str
+    def init(self, name: str, description: str):
+        self.name = name
+        self.description = description
+
+class Inventory:
+    items: List[Item]
+    def init(self):
+        self.items = new List[Item]()
+
+    def find(self, name: str) -> Item:
+        for it in self.items:
+            if it.name == name:
+                return it
+        return null
+
+    def take(self, name: str) -> Item:
+        it = self.find(name)
+        if it == null:
+            throw new GameError("There is no " + name + " here.")
+        self.items.removeAt(self.items.indexOf(it))
+        return it
+
+    def names(self) -> str:
+        if self.items.isEmpty():
+            return "nothing"
+        ns = new List[str]()
+        for it in self.items:
+            ns.add(it.name)
+        return ", ".join(ns)
+
+class Main:
+    static def main():
+        room = new Inventory()
+        room.items.add(new Item("lamp", "A brass lamp."))
+        room.items.add(new Item("key", "A small iron key."))
+        bag = new Inventory()
+        for name in ["lamp", "sword", "key"]:
+            try:
+                bag.items.add(room.take(name))
+                print("Taken:", name)
+            catch GameError as e:
+                print(e.message)
+        print("You carry:", bag.names())
+        print("The room has:", room.names())
+</textarea>
+<p>Notice the comparison <code>self.items.indexOf(it)</code>: it finds this exact object, because objects compare by identity. That's what we want, since two different keys would be two different objects.</p>
+
+<h2>Step 4: the complete game</h2>
+<p>Now everything comes together. The <code>Game</code> class owns the world and the player's state, and has one method per verb. A locked door is just an exit that's missing until you use the key. The input box already contains a full playthrough; run it, then try your own commands.</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="look\ntake lamp\nn\ntake key\ninventory\ns\ne\nunlock door\ne\ntake crown\nquit">
+bring std.console
+
+class GameError < Error:
+    def init(self, message: str):
+        super.init(message)
+
+class Item:
+    name: str
+    description: str
+    def init(self, name: str, description: str):
+        self.name = name
+        self.description = description
+
+class Room:
+    name: str
+    description: str
+    exits: Map[str, Room]
+    items: List[Item]
+    dark: bool
+
+    def init(self, name: str, description: str):
+        self.name = name
+        self.description = description
+        self.exits = new Map[str, Room]()
+        self.items = new List[Item]()
+
+    def connect(self, direction: str, other: Room, back: str):
+        self.exits[direction] = other
+        other.exits[back] = self
+
+    def find(self, name: str) -> Item:
+        for it in self.items:
+            if it.name == name:
+                return it
+        return null
+
+class Game:
+    here: Room
+    carried: List[Item]
+    vault: Room
+    passage: Room
+    won: bool
+
+    def init(self):
+        hall = new Room("Hall", "A dusty entrance hall. A heavy door is set in the east wall.")
+        library = new Room("Library", "Shelves of mouldy books reach the ceiling.")
+        self.passage = new Room("Passage", "A narrow passage. The door to the east has a keyhole.")
+        self.vault = new Room("Vault", "Gold glitters everywhere.")
+        library.dark = true
+        hall.connect("north", library, "south")
+        hall.connect("east", self.passage, "west")
+        hall.items.add(new Item("lamp", "A brass lamp, still working."))
+        library.items.add(new Item("key", "A small iron key."))
+        self.vault.items.add(new Item("crown", "The lost crown of Quill."))
+        self.here = hall
+        self.carried = new List[Item]()
+
+    def has(self, name: str) -> bool:
+        for it in self.carried:
+            if it.name == name:
+                return true
+        return false
+
+    def look(self):
+        if self.here.dark and not self.has("lamp"):
+            print(Console.dim("It is pitch dark. You might be eaten by something."))
+            return
+        print(Console.bold(self.here.name))
+        print(self.here.description)
+        for it in self.here.items:
+            print("You see a " + it.name + ".")
+        dirs = self.here.exits.keys()
+        dirs.sort()
+        print("Exits: " + ", ".join(dirs))
+
+    def go(self, dir: str):
+        if not self.here.exits.has(dir):
+            throw new GameError("You can't go " + dir + ".")
+        self.here = self.here.exits[dir]
+        self.look()
+
+    def take(self, name: str):
+        if self.here.dark and not self.has("lamp"):
+            throw new GameError("You fumble around in the dark.")
+        it = self.here.find(name)
+        if it == null:
+            throw new GameError("There is no " + name + " here.")
+        self.here.items.removeAt(self.here.items.indexOf(it))
+        self.carried.add(it)
+        print("Taken: " + it.description)
+        if name == "crown":
+            self.won = true
+
+    def unlock(self):
+        if self.here != self.passage:
+            throw new GameError("There's nothing to unlock here.")
+        if not self.has("key"):
+            throw new GameError("You need a key.")
+        if self.passage.exits.has("east"):
+            throw new GameError("It's already open.")
+        self.passage.connect("east", self.vault, "west")
+        print("The key turns. The door swings open.")
+
+    def inventory(self):
+        if self.carried.isEmpty():
+            print("You are empty-handed.")
+        for it in self.carried:
+            print("- " + it.name + ": " + it.description)
+
+    def run(self, verb: str, noun: str) -> bool:
+        if verb == "quit":
+            return false
+        elif verb == "look" or verb == "l":
+            self.look()
+        elif verb == "go":
+            self.go(noun)
+        elif verb == "take" or verb == "get":
+            self.take(noun)
+        elif verb == "unlock" or verb == "open":
+            self.unlock()
+        elif verb == "inventory" or verb == "i":
+            self.inventory()
+        else:
+            throw new GameError("I don't know how to '" + verb + "'.")
+        return not self.won
+
+class Main:
+    static def main():
+        Console.init()
+        g = new Game()
+        g.look()
+        playing = true
+        while playing:
+            line = Console.ask("\n> ")
+            if line == null:
+                break
+            print(line)
+            words = line.trim().lower().split(" ")
+            verb = words[0]
+            noun = ""
+            if words.size() > 1:
+                noun = words[words.size() - 1]
+            short = {"n" -> "north", "s" -> "south", "e" -> "east", "w" -> "west"}
+            if short.has(verb):
+                noun = short[verb]
+                verb = "go"
+            try:
+                playing = g.run(verb, noun)
+            catch GameError as e:
+                print(Console.paint(e.message, Console.yellow()))
+        if g.won:
+            print(Console.paint("\n*** You found the crown. You win! ***", Console.green()))
+        print("Thanks for playing.")
+</textarea>
+
+<h2>How it fits together</h2>
+<ul>
+<li><strong>Data</strong>: rooms, items and exits are plain objects. The world is a graph: rooms are the nodes, exits are the edges.</li>
+<li><strong>State</strong>: everything that changes during play (where you are, what you carry, whether a door is open) lives in <code>Game</code>.</li>
+<li><strong>Behaviour</strong>: one method per verb. Adding a verb means adding a method and one <code>elif</code>.</li>
+<li><strong>Errors</strong>: every method can refuse with a <code>GameError</code>, and the main loop reports it in one place.</li>
+</ul>
+
+<section class="exercises"><h2>Extensions</h2><ol>
+<li><p>Add <code>drop</code>, which moves an item from your inventory to the current room.</p></li>
+<li><p>Add <code>examine X</code>, which prints the description of an item you carry or that is in the room.</p></li>
+<li><p>Count the player's moves and print the total when they win.</p></li>
+<li><p>Use <code>Command.parse</code> from step 2 instead of the quick split in <code>main</code>, so <code>take the brass lamp</code> works.</p></li>
+<li><p>Add a hungry troll who blocks the north exit of some room until you <code>give</code> it an item.</p></li>
+<li><p>Load the world from text: write the rooms as lines like <code>room|Hall|A dusty hall</code> and <code>exit|Hall|north|Library|south</code>, and build it with <code>split("|")</code>.</p></li>
+</ol>
+<details><summary>Show an answer for extension 1</summary>
+<textarea class="code" data-lang="quill">
+    def drop(self, name: str):
+        for it in self.carried:
+            if it.name == name:
+                self.carried.removeAt(self.carried.indexOf(it))
+                self.here.items.add(it)
+                print("Dropped.")
+                return
+        throw new GameError("You aren't carrying a " + name + ".")
+
+    # and in run():
+    #     elif verb == "drop":
+    #         self.drop(noun)
+</textarea></details>
+</section>
+
+<section class="recap"><h2>What you practised</h2><ul>
+<li>Modelling a world as linked objects in maps and lists.</li>
+<li>Turning free text into structured commands.</li>
+<li>Centralising state in one class with one method per action.</li>
+<li>Using a custom exception type for expected, user-facing failures.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

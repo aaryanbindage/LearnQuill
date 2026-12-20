@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Designing errors and results</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="58-error-design">
+<main><article>
+<h1>Designing errors and results</h1>
+<p class="lede">Lesson 17 taught the mechanics of <code>throw</code> and <code>catch</code>. This lesson is about decisions: what should be an exception, what should be a normal return value, how to organise error types, where to catch them, and how to give messages that actually help.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Tell bugs, expected failures and absent values apart.</li>
+<li>Design an exception hierarchy for a module.</li>
+<li>Return a <code>Result</code> object when failure is normal.</li>
+<li>Validate input once, at the edge, and collect every problem.</li>
+<li>Write error messages that say what, where and what to do.</li>
+</ul><p class="time">About 55 minutes.</p></section>
+
+<h2>Three kinds of “it didn't work”</h2>
+<table>
+<tr><th>Kind</th><th>Example</th><th>Best tool</th></tr>
+<tr><td>A bug in the program</td><td>index out of range, null where there should never be null</td><td>let it crash loudly (or assert); fix the code</td></tr>
+<tr><td>An expected, rare failure</td><td>a file is missing, the network is down, the user isn't allowed</td><td>throw a specific exception</td></tr>
+<tr><td>A normal outcome</td><td>search found nothing, input didn't parse, the queue is empty</td><td>return a value that says so: <code>null</code>, <code>-1</code>, a <code>Result</code></td></tr>
+</table>
+<p>Exceptions are for situations the immediate caller usually can't handle, which must travel up to somewhere that can. If every caller would immediately catch it, it probably shouldn't be an exception.</p>
+
+<h2>An exception hierarchy</h2>
+<p>Give each module one base error class, with specific subclasses. Callers can then catch precisely (“not found”) or broadly (“anything from the bank”):</p>
+<textarea class="code" data-lang="quill" data-module="bank.ql">
+class BankError < Error:
+    def init(self, message: str):
+        super.init(message)
+
+class AccountNotFound < BankError:
+    id: str
+    def init(self, id: str):
+        super.init("no account with id '" + id + "'")
+        self.id = id
+
+class InsufficientFunds < BankError:
+    needed: int
+    available: int
+    def init(self, needed: int, available: int):
+        super.init("needed " + str(needed) + " but only " + str(available) + " available")
+        self.needed = needed
+        self.available = available
+
+class Bank:
+    balances: Map[str, int]
+    def init(self):
+        self.balances = new Map[str, int]()
+    def open(self, id: str, amount: int):
+        self.balances[id] = amount
+    def withdraw(self, id: str, amount: int):
+        if amount <= 0:
+            throw new Error("withdraw amount must be positive, got " + str(amount))   # a caller bug
+        if not self.balances.has(id):
+            throw new AccountNotFound(id)
+        if self.balances[id] < amount:
+            throw new InsufficientFunds(amount, self.balances[id])
+        self.balances[id] = self.balances[id] - amount
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring bank
+
+class Main:
+    static def main():
+        b = new Bank()
+        b.open("ada", 100)
+        for req in [["ada", "30"], ["bo", "10"], ["ada", "500"]]:
+            try:
+                b.withdraw(req[0], req[1].toInt())
+                print("ok:", req[0], "withdrew", req[1])
+            catch InsufficientFunds as e:
+                print("short by", e.needed - e.available, "-", e.message)
+            catch BankError as e:
+                print("bank problem:", e.message)
+</textarea>
+<p>Notice the extra fields: <code>InsufficientFunds</code> carries the numbers, so a caller can show “you're 470 short” without parsing the message text.</p>
+
+<h2>Result objects</h2>
+<p>When failure is a normal, expected outcome, returning it is clearer than throwing. A generic <code>Result</code> holds either a value or an error message, and the caller must look at which:</p>
+<textarea class="code" data-lang="quill" data-module="result.ql">
+class Result[T]:
+    ok: bool
+    value: T
+    error: str
+
+    static def success(v: T) -> Result[T]:
+        r = new Result[T]()
+        r.ok = true
+        r.value = v
+        return r
+
+    static def failure(msg: str) -> Result[T]:
+        r = new Result[T]()
+        r.error = msg
+        return r
+</textarea>
+<p>Quill doesn't allow static calls on generic classes yet (<code>Result[int].success(…)</code>), so in practice we build results with small helpers per type:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring result
+
+class Parse:
+    static def ok(v: int) -> Result[int]:
+        r = new Result[int]()
+        r.ok = true
+        r.value = v
+        return r
+    static def fail(msg: str) -> Result[int]:
+        r = new Result[int]()
+        r.error = msg
+        return r
+
+    static def age(text: str) -> Result[int]:
+        t = text.trim()
+        if t.isEmpty():
+            return Parse.fail("age is required")
+        n = 0
+        for i in range(t.length()):
+            b = t.byteAt(i)
+            if b < 48 or b > 57:
+                return Parse.fail("'" + t + "' is not a whole number")
+            n = n * 10 + (b - 48)
+        if n > 150:
+            return Parse.fail(str(n) + " is not a realistic age")
+        return Parse.ok(n)
+
+class Main:
+    static def main():
+        for s in ["42", "", "forty", "200", " 7 "]:
+            r = Parse.age(s)
+            if r.ok:
+                print("'" + s + "' -> age", r.value)
+            else:
+                print("'" + s + "' -> error:", r.error)
+</textarea>
+
+<div class="quiz"><p>A function looks up a username that may or may not exist, and callers check every time. Throw or return?</p>
+<button>Throw an exception when it's missing</button><button data-correct>Return null (or a Result) when it's missing</button>
+<p class="why">“Not found” is a normal outcome every caller handles immediately, so it belongs in the return value.</p></div>
+
+<h2>Validate at the edge, collect everything</h2>
+<p>Check outside data (user input, files, network messages) once, where it enters the program, and turn it into trusted objects. Inside, code can then assume it's valid. And when there are several problems, report them all at once: nobody likes fixing one form field only to be told about the next.</p>
+<textarea class="code" data-lang="quill" data-run>
+class SignupForm:
+    name: str
+    email: str
+    password: str
+    def init(self, name: str, email: str, password: str):
+        self.name = name
+        self.email = email
+        self.password = password
+
+class ValidationError < Error:
+    problems: List[str]
+    def init(self, problems: List[str]):
+        super.init(str(problems.size()) + " problem(s): " + "; ".join(problems))
+        self.problems = problems
+
+class User:
+    name: str
+    email: str
+    private def init(self, name: str, email: str):
+        self.name = name
+        self.email = email
+
+    static def from(f: SignupForm) -> User:      # the only way in
+        p = new List[str]()
+        if f.name.trim().isEmpty():
+            p.add("name is required")
+        at = f.email.indexOf("@")
+        if at < 1 or f.email.substring(at, f.email.length()).indexOf(".") < 0:
+            p.add("email '" + f.email + "' doesn't look like an address")
+        if f.password.length() < 8:
+            p.add("password must be at least 8 characters")
+        if not p.isEmpty():
+            throw new ValidationError(p)
+        return new User(f.name.trim(), f.email.lower())
+
+class Main:
+    static def main():
+        forms = [new SignupForm("Ada", "Ada@Example.com", "correct horse"),
+                 new SignupForm(" ", "nope", "123")]
+        for f in forms:
+            try:
+                u = User.from(f)
+                print("welcome,", u.name, "<" + u.email + ">")
+            catch ValidationError as e:
+                print(e.message)
+                for prob in e.problems:
+                    print("  -", prob)
+</textarea>
+<p>The private <code>init</code> means a <code>User</code> can only exist if it passed validation. That's sometimes called “parse, don't validate”: convert untrusted data into a type that can only hold valid values.</p>
+
+<h2>Where to catch</h2>
+<ul>
+<li><strong>Catch where you can do something useful</strong>: retry, use a default, show a message. Often that's near the top: the main loop, a request handler, a command dispatcher.</li>
+<li><strong>Don't catch and ignore.</strong> An empty <code>catch:</code> turns a clear failure into a mystery later.</li>
+<li><strong>Add context when re-throwing.</strong> “could not load settings.txt: line 4: expected '='” beats either half alone.</li>
+<li><strong>Clean up with <code>finally</code></strong> or <code>deinit</code>, not with catch-and-rethrow.</li>
+</ul>
+<textarea class="code" data-lang="quill" data-run>
+class Settings:
+    static def parseLine(line: str, n: int) -> str:
+        if line.indexOf("=") < 0:
+            throw new Error("line " + str(n) + ": expected 'key = value', got '" + line + "'")
+        return line.split("=")[0].trim()
+
+    static def load(name: str, text: str) -> List[str]:
+        keys = new List[str]()
+        n = 0
+        for line in text.lines():
+            n += 1
+            try:
+                keys.add(Settings.parseLine(line, n))
+            catch Error as e:
+                throw new Error("could not load " + name + ": " + e.message)   # add context
+        return keys
+
+class Main:
+    static def main():
+        try:
+            print(", ".join(Settings.load("good.conf", "a = 1\nb = 2")))
+            Settings.load("bad.conf", "a = 1\nbroken line\nc = 3")
+        catch Error as e:
+            print("error:", e.message)
+</textarea>
+
+<h2>Good error messages</h2>
+<table>
+<tr><th>Bad</th><th>Good</th></tr>
+<tr><td>Invalid input</td><td>age: 'forty' is not a whole number</td></tr>
+<tr><td>Error 3</td><td>could not open settings.txt: file not found (looked in /home/ada/.app)</td></tr>
+<tr><td>Something went wrong</td><td>payment declined by the bank; no money was taken. Try another card.</td></tr>
+</table>
+<p>Say <strong>what</strong> went wrong, <strong>where</strong> (which value, file, line), and if possible <strong>what to do</strong>. Quill's own compiler errors follow this rule: file, line, and a specific message.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Using exceptions for ordinary control flow (“not found”).</li>
+<li>Catching <code>Error</code> broadly deep inside a library and hiding real bugs.</li>
+<li>Error messages that leak secrets (passwords, keys) or internal details to end users.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add a <code>AccountFrozen</code> error to the bank, thrown when withdrawing from a frozen account, and catch it separately.</p></li>
+<li><p>Write <code>Parse.percent(text)</code> returning a <code>Result[int]</code> for strings like <code>"45%"</code>, with clear messages for a missing % sign, non-digits and values over 100.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>When should failure be a return value rather than an exception?</summary><p>When it's a normal outcome that callers handle right away.</p></details>
+<details><summary>Why give exception classes extra fields?</summary><p>So callers can react to the details without parsing message strings.</p></details>
+<details><summary>What does “parse, don't validate” mean?</summary><p>Turn untrusted input into a type that can only hold valid data, at the edge of the program.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Bugs crash; rare failures throw; normal outcomes return.</li>
+<li>One base error class per module, specific subclasses with useful fields.</li>
+<li><code>Result</code> objects make expected failures explicit.</li>
+<li>Validate once at the edge, collect all problems, write messages that say what, where and what next.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading input</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="21-input">
+<main><article>
+<h1>Reading input</h1>
+<p class="lede">So far your programs have talked and never listened. Now they'll read what the user types: names, numbers, commands. That one change turns a script into something interactive, and it brings a new problem: users type things you didn't expect.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Read lines with <code>Console.readLine()</code> and <code>Console.ask(prompt)</code>.</li>
+<li>Detect the end of input (<code>null</code>).</li>
+<li>Turn text into numbers safely.</li>
+<li>Write input loops and simple command interpreters.</li>
+</ul><p class="time">About 45 minutes.</p></section>
+
+<h2>Asking a question</h2>
+<p>On this site, a program that reads input gets an <strong>input box</strong> below the editor. Each line in the box is one line the user “types”. Some examples come with input already filled in; change it and run again.</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="Ada">
+bring std.console
+
+class Main:
+    static def main():
+        name = Console.ask("What's your name? ")
+        print("Hello, " + name + "!")
+</textarea>
+<p><code>Console.ask(prompt)</code> prints the prompt (without a newline), then waits for a line and returns it, without the newline at the end. <code>Console.readLine()</code> is the same with no prompt.</p>
+
+<h2>The end of the input</h2>
+<p>Input can run out: the user presses Ctrl+D (Ctrl+Z on Windows), or the input was a file that ended. Then <code>readLine</code> returns <code>null</code>. A loop that reads until <code>null</code> handles any amount of input:</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="apples\nbananas\ncherries">
+bring std.console
+
+class Main:
+    static def main():
+        count = 0
+        line = Console.readLine()
+        while line != null:
+            count += 1
+            print(str(count) + ": " + line.upper())
+            line = Console.readLine()
+        print("read", count, "lines")
+</textarea>
+<div class="callout"><span class="label">Why null?</span><p>An empty line is <code>""</code>, which is a perfectly good line. “No more lines at all” has to be something different, and <code>null</code> is how Quill says “there's no string here”.</p></div>
+
+<h2>Numbers from text</h2>
+<p>Input is always text. To do arithmetic, convert it with <code>toInt()</code> or <code>toFloat()</code>:</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="12\n30">
+bring std.console
+
+class Main:
+    static def main():
+        a = Console.ask("first number: ").toInt()
+        b = Console.ask("second number: ").toInt()
+        print()
+        print(a, "+", b, "=", a + b)
+</textarea>
+<p>Now change the input to <code>twelve</code> and run it again. <code>toInt()</code> throws an <code>Error</code> for text that isn't a number, and since nothing catches it, the program stops. Real programs should expect that.</p>
+
+<h3>Asking until the answer is valid</h3>
+<textarea class="code" data-lang="quill" data-run data-stdin="old\n-4\n200\n36">
+bring std.console
+
+class Main:
+    static def askInt(prompt: str, lo: int, hi: int) -> int:
+        while true:
+            line = Console.ask(prompt)
+            if line == null:
+                throw new Error("no more input")
+            try:
+                n = line.trim().toInt()
+                if n >= lo and n <= hi:
+                    return n
+                print("please enter a number from", lo, "to", hi)
+            catch Error:
+                print("'" + line + "' isn't a number")
+
+    static def main():
+        age = Main.askInt("age: ", 0, 150)
+        print("next year you'll be", age + 1)
+</textarea>
+<p>This is a pattern you'll use constantly: <em>loop, read, validate, either return or explain and loop again</em>. Notice the <code>trim()</code>, which removes stray spaces, and the check for <code>null</code>, which stops the loop from spinning forever when input ends.</p>
+
+<div class="quiz"><p>What does <code>Console.readLine()</code> return for an empty line (the user just pressed Enter)?</p>
+<button>null</button><button data-correct>""</button><button>"\n"</button>
+<p class="why">An empty line is still a line: the empty string. Only the end of input gives <code>null</code>, and the newline is never included.</p></div>
+
+<h2>Splitting a line into parts</h2>
+<p>Often one line holds several values. <code>split</code> cuts it into a list:</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="3 9 4 12 7">
+bring std.console
+
+class Main:
+    static def main():
+        parts = Console.readLine().split(" ")
+        total = 0
+        for p in parts:
+            if not p.isEmpty():
+                total += p.toInt()
+        print("sum:", total, "of", parts.size(), "numbers")
+</textarea>
+
+<h2>A command loop</h2>
+<p>Many programs (shells, games, databases) read a command, do it, and repeat. This is called a <dfn>REPL</dfn>: read, evaluate, print, loop.</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="add milk\nadd eggs\nadd bread\nlist\nremove eggs\nlist\nquit">
+bring std.console
+
+class Main:
+    static def main():
+        items = new List[str]()
+        while true:
+            line = Console.ask("> ")
+            if line == null:
+                break
+            print(line)
+            words = line.trim().split(" ")
+            cmd = words[0]
+            if cmd == "quit":
+                break
+            elif cmd == "add" and words.size() > 1:
+                items.add(words[1])
+            elif cmd == "remove" and words.size() > 1:
+                i = items.indexOf(words[1])
+                if i >= 0:
+                    items.removeAt(i)
+                else:
+                    print("no such item")
+            elif cmd == "list":
+                for i in range(items.size()):
+                    print("  " + str(i + 1) + ". " + items[i])
+            else:
+                print("commands: add X, remove X, list, quit")
+        print("bye")
+</textarea>
+<p>The <code>print(line)</code> after reading echoes the command, so the output reads naturally here where there's no live typing. In a real terminal you'd leave it out, because the user already sees what they typed.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Calling a method on the result of <code>readLine</code> without checking for <code>null</code> first: at the end of input that stops the program.</li>
+<li>Forgetting that <code>"42 "</code> (with a space) isn't a number. <code>trim()</code> first.</li>
+<li>Splitting <code>"a  b"</code> on <code>" "</code> and being surprised by an empty piece between the two spaces.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Read numbers, one per line, until the input ends, then print their count, total and average.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run data-stdin="4\n8\n15\n16\n23\n42">
+bring std.console
+
+class Main:
+    static def main():
+        n = 0
+        total = 0.0
+        line = Console.readLine()
+        while line != null:
+            total += line.trim().toFloat()
+            n += 1
+            line = Console.readLine()
+        if n == 0:
+            print("no numbers")
+        else:
+            print("count", n, "total", total, "average", total / n)
+</textarea></details></li>
+<li><p>Write a guessing game: the secret is 37; read guesses and say “higher” or “lower” until it's right, then say how many guesses it took.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run data-stdin="50\n25\n37">
+bring std.console
+
+class Main:
+    static def main():
+        secret = 37
+        tries = 0
+        while true:
+            line = Console.ask("guess: ")
+            if line == null:
+                print("gave up")
+                return
+            g = line.trim().toInt()
+            tries += 1
+            print(g)
+            if g < secret:
+                print("higher")
+            elif g > secret:
+                print("lower")
+            else:
+                print("got it in", tries)
+                return
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>How do you know the input has run out?</summary><p><code>readLine()</code> (and <code>ask</code>) return <code>null</code>.</p></details>
+<details><summary>How do you turn <code>"3.5"</code> into a number?</summary><p><code>"3.5".toFloat()</code>. It throws an <code>Error</code> if the text isn't a number.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>Console.ask(prompt)</code> and <code>Console.readLine()</code> read one line without its newline.</li>
+<li><code>null</code> means the end of input; <code>""</code> is just an empty line.</li>
+<li>Convert with <code>toInt()</code>/<code>toFloat()</code>, trim first, and catch the error for bad text.</li>
+<li>Read–validate–repeat loops and command loops are the core of interactive programs.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

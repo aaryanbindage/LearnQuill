@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graphs</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="42-graphs">
+<main><article>
+<h1>Graphs</h1>
+<p class="lede">Road maps, social networks, the web, package dependencies, the rooms in your text adventure: all of them are graphs, things connected to other things. Once you can store a graph and walk it, a huge range of problems turns out to be the same handful of algorithms in disguise.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Learn graph vocabulary: vertices, edges, directed, weighted, connected.</li>
+<li>Store graphs as adjacency lists and adjacency matrices.</li>
+<li>Explore graphs with depth-first and breadth-first search.</li>
+<li>Find connected components, detect cycles, and order tasks with a topological sort.</li>
+</ul><p class="time">About 70 minutes.</p></section>
+
+<h2>Vocabulary</h2>
+<ul>
+<li>A graph has <dfn>vertices</dfn> (or nodes) and <dfn>edges</dfn> connecting pairs of them.</li>
+<li>In an <dfn>undirected</dfn> graph, edges go both ways (friendship). In a <dfn>directed</dfn> graph, they have a direction (following someone, “A must happen before B”).</li>
+<li>A <dfn>weighted</dfn> graph gives each edge a number: a distance, a cost, a time.</li>
+<li>A <dfn>path</dfn> is a sequence of edges; a <dfn>cycle</dfn> is a path that returns to its start.</li>
+<li>A tree is just a connected graph with no cycles.</li>
+</ul>
+
+<h2>Storing a graph</h2>
+<p>The most common representation is an <dfn>adjacency list</dfn>: for each vertex, a list of its neighbours. With string names, a <code>Map[str, List[str]]</code> does the job:</p>
+<textarea class="code" data-lang="quill" data-module="graph.ql">
+class Graph:
+    adj: Map[str, List[str]]
+    directed: bool
+
+    def init(self, directed: bool):
+        self.adj = new Map[str, List[str]]()
+        self.directed = directed
+
+    def addVertex(self, v: str):
+        if not self.adj.has(v):
+            self.adj[v] = new List[str]()
+
+    def addEdge(self, a: str, b: str):
+        self.addVertex(a)
+        self.addVertex(b)
+        self.adj[a].add(b)
+        if not self.directed:
+            self.adj[b].add(a)
+
+    def neighbours(self, v: str) -> List[str]:
+        return self.adj[v]
+
+    def vertices(self) -> List[str]:
+        vs = self.adj.keys()
+        vs.sort()                     # stable output: map order is unspecified
+        return vs
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring graph
+
+class Main:
+    static def main():
+        g = new Graph(false)
+        for e in [["ann", "bo"], ["ann", "cy"], ["bo", "di"], ["cy", "di"], ["di", "ed"], ["fay", "gus"]]:
+            g.addEdge(e[0], e[1])
+        for v in g.vertices():
+            print(v.padRight(4, " "), "->", ", ".join(g.neighbours(v)))
+</textarea>
+<p>An <dfn>adjacency matrix</dfn> is the alternative: an n × n grid where cell [a][b] says whether there's an edge. It answers “is there an edge from a to b?” in O(1), but always uses n² space, even when there are few edges. Most real graphs are <dfn>sparse</dfn> (each vertex has few neighbours compared to the total), so adjacency lists win.</p>
+<table>
+<tr><th></th><th>Adjacency list</th><th>Adjacency matrix</th></tr>
+<tr><td>space</td><td>O(V + E)</td><td>O(V²)</td></tr>
+<tr><td>is a–b an edge?</td><td>O(degree)</td><td>O(1)</td></tr>
+<tr><td>list a's neighbours</td><td>O(degree)</td><td>O(V)</td></tr>
+</table>
+
+<h2>Depth-first search</h2>
+<p><dfn>DFS</dfn> explores as far as it can down one path before backing up, like exploring a maze by keeping your hand on the wall. Recursion makes it short. The <code>visited</code> set is essential: without it, a cycle would send you round forever.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring graph
+
+class Search:
+    static def dfs(g: Graph, v: str, seen: Set[str], order: List[str]):
+        seen.add(v)
+        order.add(v)
+        for n in g.neighbours(v):
+            if not seen.has(n):
+                Search.dfs(g, n, seen, order)
+
+class Main:
+    static def main():
+        g = new Graph(false)
+        for e in [["ann", "bo"], ["ann", "cy"], ["bo", "di"], ["cy", "di"], ["di", "ed"], ["fay", "gus"]]:
+            g.addEdge(e[0], e[1])
+        seen: Set[str] = {}
+        order = new List[str]()
+        Search.dfs(g, "ann", seen, order)
+        print("reachable from ann:", " -> ".join(order))
+        print("can ann reach gus?", seen.has("gus"))
+</textarea>
+
+<h2>Breadth-first search</h2>
+<p><dfn>BFS</dfn> explores in rings: first all neighbours, then all neighbours' neighbours, and so on. It uses a queue. Because it goes ring by ring, BFS finds the <strong>shortest path</strong> (fewest edges) to every vertex, which DFS doesn't.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring graph
+
+class Search:
+    static def distances(g: Graph, start: str) -> Map[str, int]:
+        dist = new Map[str, int]()
+        dist[start] = 0
+        queue = new List[str]()
+        queue.add(start)
+        head = 0                              # a simple queue: read position moves forward
+        while head < queue.size():
+            v = queue[head]
+            head += 1
+            for n in g.neighbours(v):
+                if not dist.has(n):
+                    dist[n] = dist[v] + 1
+                    queue.add(n)
+        return dist
+
+class Main:
+    static def main():
+        g = new Graph(false)
+        for e in [["ann", "bo"], ["ann", "cy"], ["bo", "di"], ["cy", "di"], ["di", "ed"], ["fay", "gus"]]:
+            g.addEdge(e[0], e[1])
+        d = Search.distances(g, "ann")
+        for v in g.vertices():
+            if d.has(v):
+                print(v, "is", d[v], "steps from ann")
+            else:
+                print(v, "is unreachable")
+</textarea>
+<p>“Degrees of separation” in a social network, the fewest moves to solve a puzzle, and the shortest route in a grid maze are all BFS. Both searches visit every vertex and edge once: O(V + E).</p>
+
+<div class="quiz"><p>You want the fewest number of flights from one airport to another. DFS or BFS?</p>
+<button>DFS</button><button data-correct>BFS</button><button>Either gives the fewest</button>
+<p class="why">BFS reaches every vertex by the fewest edges first. DFS might find a long, winding route before a short one.</p></div>
+
+<h2>Connected components</h2>
+<p>Run a search from every vertex not yet seen; each search discovers one <dfn>component</dfn>, a group of vertices connected to each other:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring graph
+
+class Main:
+    static def fill(g: Graph, v: str, seen: Set[str], group: List[str]):
+        seen.add(v)
+        group.add(v)
+        for n in g.neighbours(v):
+            if not seen.has(n):
+                Main.fill(g, n, seen, group)
+
+    static def main():
+        g = new Graph(false)
+        for e in [["ann", "bo"], ["bo", "cy"], ["di", "ed"], ["fay", "gus"], ["gus", "hal"], ["hal", "fay"]]:
+            g.addEdge(e[0], e[1])
+        g.addVertex("ivy")
+        seen: Set[str] = {}
+        count = 0
+        for v in g.vertices():
+            if not seen.has(v):
+                group = new List[str]()
+                Main.fill(g, v, seen, group)
+                group.sort()
+                count += 1
+                print("group", count, ":", ", ".join(group))
+</textarea>
+
+<h2>Directed graphs and topological sort</h2>
+<p>A build system needs to compile each module after the modules it depends on. A course needs prerequisites taken first. These are <dfn>directed acyclic graphs</dfn> (DAGs), and a <dfn>topological sort</dfn> orders the vertices so every edge points forward.</p>
+<p>Kahn's algorithm: count each vertex's incoming edges. Vertices with none can go first. Output one, remove its edges (decrementing its neighbours' counts), and repeat. If vertices are left over that never reach zero, there's a cycle, and no valid order exists.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring graph
+
+class Topo:
+    static def order(g: Graph) -> List[str]:
+        incoming = new Map[str, int]()
+        for v in g.vertices():
+            incoming[v] = incoming.getOr(v, 0)
+            for n in g.neighbours(v):
+                incoming[n] = incoming.getOr(n, 0) + 1
+        ready = new List[str]()
+        for v in g.vertices():
+            if incoming[v] == 0:
+                ready.add(v)
+        out = new List[str]()
+        while not ready.isEmpty():
+            ready.sortDesc()                  # take the alphabetically first, for stable output
+            v = ready.pop()
+            out.add(v)
+            for n in g.neighbours(v):
+                incoming[n] = incoming[n] - 1
+                if incoming[n] == 0:
+                    ready.add(n)
+        if out.size() != g.vertices().size():
+            throw new Error("there is a cycle: no valid order")
+        return out
+
+class Main:
+    static def main():
+        g = new Graph(true)
+        g.addEdge("variables", "loops")
+        g.addEdge("variables", "methods")
+        g.addEdge("loops", "lists")
+        g.addEdge("methods", "classes")
+        g.addEdge("classes", "generics")
+        g.addEdge("lists", "generics")
+        print(" -> ".join(Topo.order(g)))
+        g.addEdge("generics", "variables")
+        try:
+            Topo.order(g)
+        catch Error as e:
+            print(e.message)
+</textarea>
+<p>Quill's own package manager does a version of this when it resolves dependencies, and so does every build tool.</p>
+
+<h2>Grids are graphs too</h2>
+<p>A maze or a game map is a graph where each cell is a vertex connected to its open neighbours. You don't need to build the graph explicitly; just compute neighbours on the fly:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        grid = ["S.#.....",
+                ".##.###.",
+                "....#...",
+                ".##...#E"]
+        h = grid.size()
+        w = grid[0].length()
+        dist = new Map[int, int]()           # key: y * w + x
+        queue = new List[int]()
+        dist[0] = 0
+        queue.add(0)
+        head = 0
+        dx = [1, -1, 0, 0]
+        dy = [0, 0, 1, -1]
+        while head < queue.size():
+            cur = queue[head]
+            head += 1
+            x = cur % w
+            y = cur / w
+            for k in range(4):
+                nx = x + dx[k]
+                ny = y + dy[k]
+                if nx >= 0 and ny >= 0 and nx < w and ny < h and grid[ny].charAt(nx) != "#":
+                    key = ny * w + nx
+                    if not dist.has(key):
+                        dist[key] = dist[cur] + 1
+                        queue.add(key)
+        print("shortest path from S to E:", dist[(h - 1) * w + (w - 1)], "steps")
+</textarea>
+<p>Project 5 builds this into a full maze pathfinder that draws the route.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Forgetting the visited set: the search loops forever on a cycle.</li>
+<li>Marking vertices visited when you <em>take</em> them from the BFS queue instead of when you <em>add</em> them: the same vertex gets queued many times.</li>
+<li>Deep recursion in DFS on huge graphs can overflow the stack. Use an explicit stack (a <code>List</code>) instead.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write DFS without recursion, using a <code>List</code> as a stack.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring graph
+
+class Main:
+    static def main():
+        g = new Graph(false)
+        for e in [["a", "b"], ["a", "c"], ["b", "d"], ["c", "d"], ["d", "e"]]:
+            g.addEdge(e[0], e[1])
+        seen: Set[str] = {}
+        stack = ["a"]
+        order = new List[str]()
+        while not stack.isEmpty():
+            v = stack.pop()
+            if seen.has(v):
+                continue
+            seen.add(v)
+            order.add(v)
+            ns = g.neighbours(v)
+            i = ns.size() - 1
+            while i >= 0:
+                if not seen.has(ns[i]):
+                    stack.add(ns[i])
+                i -= 1
+        print(" ".join(order))
+</textarea></details></li>
+<li><p>Extend the BFS distances to also record each vertex's parent, and print the actual shortest path from “ann” to “ed”.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring graph
+
+class Main:
+    static def main():
+        g = new Graph(false)
+        for e in [["ann", "bo"], ["ann", "cy"], ["bo", "di"], ["cy", "di"], ["di", "ed"]]:
+            g.addEdge(e[0], e[1])
+        parent = new Map[str, str]()
+        parent["ann"] = ""
+        q = ["ann"]
+        head = 0
+        while head < q.size():
+            v = q[head]
+            head += 1
+            for n in g.neighbours(v):
+                if not parent.has(n):
+                    parent[n] = v
+                    q.add(n)
+        path = new List[str]()
+        cur = "ed"
+        while cur != "":
+            path.insert(0, cur)
+            cur = parent[cur]
+        print(" -> ".join(path))
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why are adjacency lists usually better than matrices?</summary><p>Most graphs are sparse; lists use O(V + E) space instead of O(V²).</p></details>
+<details><summary>Which search finds shortest paths in an unweighted graph?</summary><p>Breadth-first search.</p></details>
+<details><summary>When does a topological order not exist?</summary><p>When the directed graph has a cycle.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Graphs are vertices and edges; directed or not, weighted or not.</li>
+<li>Store them as adjacency lists: <code>Map[str, List[str]]</code>.</li>
+<li>DFS goes deep (recursion or a stack); BFS goes in rings (a queue) and finds shortest paths.</li>
+<li>Components, cycle detection and topological sort are all built on these searches.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

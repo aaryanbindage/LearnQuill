@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Classes and objects</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="08-classes">
+<main><article>
+<h1>Classes and objects</h1>
+<p class="lede">Until now, classes were just containers for static methods. Their real power is describing a <em>kind of thing</em>: a bank account, a player, a point on a map. Then you can make as many of those things, called objects, as you like, each with its own data. This is the heart of Quill.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Declare a class with fields, and create objects with <code>new</code>.</li>
+<li>Write a constructor, <code>init</code>, to set up new objects.</li>
+<li>Write instance methods that use <code>self</code>.</li>
+<li>Control how objects print with <code>toString</code>.</li>
+<li>Understand that variables hold <em>references</em> to objects.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>A class is a blueprint</h2>
+<div class="callout analogy"><span class="label">Analogy</span>
+<p>A class is like a blueprint for a house; objects are the houses built from it. The blueprint says every house has a front door and some number of bedrooms. Each actual house has its own door colour and its own bedroom count. One blueprint, many houses.</p></div>
+<p>Here's a class describing a point on a grid. It has two <dfn>fields</dfn>: pieces of data each object carries.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Point:
+    x: int
+    y: int
+
+class Main:
+    static def main():
+        p = new Point()
+        p.x = 3
+        p.y = 4
+        q = new Point()
+        q.x = -1
+        print("p is at", p.x, p.y)
+        print("q is at", q.x, q.y)
+</textarea>
+<ul>
+<li>Fields are declared at the top of the class as <code>name: type</code>. They can't have a starting value written there.</li>
+<li><code>new Point()</code> creates a new object (an <dfn>instance</dfn> of the class). Its fields start “empty”: <code>0</code>, <code>0.0</code>, <code>false</code> or <code>null</code>. That's why <code>q.y</code> printed 0.</li>
+<li>You reach a field with a dot: <code>p.x</code>. Each object has its own copy of every field.</li>
+</ul>
+
+<h2>Constructors: init</h2>
+<p>Setting every field by hand after <code>new</code> is tedious and easy to forget. A <dfn>constructor</dfn> is a special method, always called <code>init</code>, that runs automatically when an object is created. Its arguments come from <code>new</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Point:
+    x: int
+    y: int
+
+    def init(self, x: int, y: int):
+        self.x = x
+        self.y = y
+
+class Main:
+    static def main():
+        p = new Point(3, 4)
+        q = new Point(-1, 7)
+        print(p.x, p.y, q.x, q.y)
+</textarea>
+<p>Two new things here:</p>
+<ul>
+<li><code>init</code> has no <code>static</code>. It's an <dfn>instance method</dfn>: it runs on one particular object.</li>
+<li>Its first parameter is <code>self</code>, which means “the object this method is working on”. <code>self.x = x</code> stores the <em>parameter</em> <code>x</code> into this object's <em>field</em> <code>x</code>. You never pass <code>self</code> yourself: <code>new Point(3, 4)</code> supplies <code>self</code> automatically, followed by 3 and 4.</li>
+</ul>
+<p>Once a class has an <code>init</code>, <code>new</code> must be given its arguments. <code>new Point()</code> would now be an error, because the compiler makes sure every point is set up properly.</p>
+
+<h2>Instance methods</h2>
+<p>Methods that belong to objects are where classes come alive. Like <code>init</code>, they take <code>self</code> first, and they can read and change the object's fields through it:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Point:
+    x: int
+    y: int
+
+    def init(self, x: int, y: int):
+        self.x = x
+        self.y = y
+
+    def move(self, dx: int, dy: int):
+        self.x += dx
+        self.y += dy
+
+    def distanceFromOrigin(self) -> float:
+        return Math2.sqrt(float(self.x * self.x + self.y * self.y))
+
+class Math2:
+    static def sqrt(v: float) -> float:
+        guess = v / 2 + 1
+        for i in range(20):
+            guess = (guess + v / guess) / 2
+        return guess
+
+class Main:
+    static def main():
+        p = new Point(3, 4)
+        print(p.distanceFromOrigin())
+        p.move(1, -4)
+        print(p.x, p.y)
+</textarea>
+<p>You call an instance method on an object: <code>p.move(1, -4)</code>. Inside the method, <code>self</code> is <code>p</code>. Inside a class, you always write <code>self.</code> to reach fields and other methods; there's no shortcut.</p>
+<p>(<code>Math2.sqrt</code> calculates a square root with Newton's method, just to keep this example self-contained. The standard library has a real <code>Math.sqrt</code>, which you'll meet in Lesson 19.)</p>
+
+<div class="quiz"><p>In <code>def move(self, dx: int, dy: int)</code>, how many arguments do you pass when you call <code>p.move(...)</code>?</p>
+<button>3</button><button data-correct>2</button><button>1</button>
+<p class="why">Two: <code>dx</code> and <code>dy</code>. <code>self</code> is filled in automatically with the object before the dot.</p></div>
+
+<h2>A fuller example: a bank account</h2>
+<p>Classes are great for keeping data and the rules about that data together. A bank account's balance should only change through deposits and withdrawals, and a withdrawal shouldn't go below zero:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Account:
+    owner: str
+    balance: int      # in pence, so the sums are exact
+
+    def init(self, owner: str):
+        self.owner = owner
+
+    def deposit(self, amount: int):
+        self.balance += amount
+
+    def withdraw(self, amount: int) -> bool:
+        if amount > self.balance:
+            return false
+        self.balance -= amount
+        return true
+
+    def report(self):
+        print(self.owner, "has", self.balance / 100, "pounds and", self.balance % 100, "pence")
+
+class Main:
+    static def main():
+        a = new Account("Ada")
+        a.deposit(2500)
+        if not a.withdraw(4000):
+            print("Not enough money!")
+        a.withdraw(1250)
+        a.report()
+</textarea>
+<p>Notice <code>init</code> sets only <code>owner</code>; <code>balance</code> starts at 0 on its own. (In Lesson 10 you'll see how to stop other code changing <code>balance</code> directly.)</p>
+
+<h2>Printing objects: toString</h2>
+<p>If a class defines a method <code>toString(self) -&gt; str</code>, then <code>print</code> and <code>str()</code> use it to show the object:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Point:
+    x: int
+    y: int
+
+    def init(self, x: int, y: int):
+        self.x = x
+        self.y = y
+
+    def toString(self) -> str:
+        return "(" + str(self.x) + ", " + str(self.y) + ")"
+
+class Main:
+    static def main():
+        p = new Point(3, 4)
+        print(p)
+        print("p is " + str(p))
+</textarea>
+<p>Without a <code>toString</code>, an object prints as something like <code>&lt;Point object at 0x1048…&gt;</code>: its class and its address in memory. Define <code>toString</code> for any class you'll want to look at.</p>
+
+<h2>Variables hold references</h2>
+<p>This is the most important idea in the lesson. A variable doesn't contain the object itself; it holds a <dfn>reference</dfn> to it: directions to where the object lives in memory. Assigning a variable copies the reference, not the object:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Box:
+    value: int
+
+class Main:
+    static def main():
+        a = new Box()
+        b = a            # b refers to the SAME box
+        b.value = 99
+        print(a.value)   # 99!
+
+        c = new Box()    # a different box
+        c.value = 99
+        print(a == b, a == c)
+</textarea>
+<p><code>a</code> and <code>b</code> are two names for one object, so a change through either is visible through both. <code>==</code> on objects asks “are these the <em>same object</em>?”, not “do they hold the same values?”. That's why <code>a == c</code> is false even though both boxes contain 99.</p>
+<p>The same thing happens when you pass an object to a method. The method gets a copy of the reference, so it can change the object:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Counter:
+    count: int
+
+class Main:
+    static def bump(c: Counter):
+        c.count += 1
+
+    static def main():
+        c = new Counter()
+        Main.bump(c)
+        Main.bump(c)
+        print(c.count)
+</textarea>
+<p>Compare this with Lesson 7, where changing an <code>int</code> parameter had no effect outside. Basic values are copied; objects are shared.</p>
+
+<h2>null: no object at all</h2>
+<p>A variable of a class type can also hold <code>null</code>, meaning “no object”. Fields of a class type start as <code>null</code>. Using a field or method on <code>null</code> stops the program with a clear error, which you'll learn to handle properly in Lesson 12.</p>
+<textarea class="code" data-lang="quill" data-run data-expect="crash">
+class Pet:
+    name: str
+
+class Person:
+    pet: Pet
+
+class Main:
+    static def main():
+        p = new Person()
+        if p.pet == null:
+            print("no pet yet")
+        print(p.pet.name)     # crash: there's no pet to ask
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Forgetting <code>self</code> as the first parameter of an instance method, or forgetting <code>self.</code> before a field name inside a method.</li>
+<li>Forgetting <code>new</code>: <code>p = Point(3, 4)</code> isn't valid; write <code>new Point(3, 4)</code>.</li>
+<li>Expecting <code>b = a</code> to make a copy. It makes a second name for the same object.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write a <code>Rectangle</code> class with <code>width</code> and <code>height</code> (ints), a constructor, and methods <code>area()</code>, <code>perimeter()</code> and <code>isSquare()</code>. Test it.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Rectangle:
+    width: int
+    height: int
+
+    def init(self, width: int, height: int):
+        self.width = width
+        self.height = height
+
+    def area(self) -> int:
+        return self.width * self.height
+
+    def perimeter(self) -> int:
+        return 2 * (self.width + self.height)
+
+    def isSquare(self) -> bool:
+        return self.width == self.height
+
+class Main:
+    static def main():
+        r = new Rectangle(3, 5)
+        print(r.area(), r.perimeter(), r.isSquare())
+        print(new Rectangle(4, 4).isSquare())
+</textarea></details></li>
+<li><p>Write a <code>Stopwatch</code> class with a <code>seconds</code> field, a <code>tick(n: int)</code> method that adds <code>n</code> seconds, and a <code>toString</code> that shows the time as <code>m:ss</code>, like <code>2:05</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Stopwatch:
+    seconds: int
+
+    def tick(self, n: int):
+        self.seconds += n
+
+    def toString(self) -> str:
+        return str(self.seconds / 60) + ":" + str(self.seconds % 60).padLeft(2, "0")
+
+class Main:
+    static def main():
+        w = new Stopwatch()
+        w.tick(65)
+        w.tick(60)
+        print(w)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What's the difference between a class and an object?</summary><p>A class is the description (fields and methods); an object is one actual instance made from it with <code>new</code>, with its own field values.</p></details>
+<details><summary>What is <code>self</code>?</summary><p>The object an instance method was called on. In <code>p.move(1, 2)</code>, <code>self</code> is <code>p</code>.</p></details>
+<details><summary>After <code>b = a</code> (both objects), does changing <code>b.x</code> change <code>a.x</code>?</summary><p>Yes. Both variables refer to the same object.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>A class declares fields (<code>name: type</code>) and methods; <code>new Class(args)</code> creates an object.</li>
+<li><code>init(self, ...)</code> is the constructor; instance methods take <code>self</code> and use <code>self.field</code>.</li>
+<li><code>toString(self) -&gt; str</code> controls how an object prints.</li>
+<li>Variables hold references: assignment and method calls share the object; <code>==</code> compares identity.</li>
+<li>Class-typed fields start as <code>null</code>.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Greedy algorithms</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="48-greedy">
+<main><article>
+<h1>Greedy algorithms</h1>
+<p class="lede">A greedy algorithm makes the choice that looks best right now and never looks back. Sometimes that's provably optimal and much simpler than dynamic programming. Sometimes it's subtly wrong. The skill is telling which, and this lesson shows you how.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Solve interval scheduling, the fractional knapsack and minimum spanning trees greedily.</li>
+<li>Build Huffman codes to compress text.</li>
+<li>Recognise when greedy fails, using counterexamples.</li>
+<li>Argue why a greedy choice is safe.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>Interval scheduling</h2>
+<p>You have one meeting room and a list of requested meetings (start, end). Fit in as many as possible. Many greedy rules sound reasonable: shortest first? earliest start first? Only one is always right: <strong>pick the meeting that ends earliest</strong>, then repeat with the meetings that start after it.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Meeting:
+    name: str
+    start: int
+    end: int
+    def init(self, name: str, start: int, end: int):
+        self.name = name
+        self.start = start
+        self.end = end
+    def compareTo(self, o: Meeting) -> int:
+        return self.end - o.end
+
+class Main:
+    static def main():
+        ms = [new Meeting("standup", 9, 10), new Meeting("design", 9, 12),
+              new Meeting("lunch", 12, 13), new Meeting("review", 10, 11),
+              new Meeting("1:1", 11, 12), new Meeting("all-hands", 10, 14),
+              new Meeting("retro", 13, 15), new Meeting("demo", 14, 15)]
+        ms.sort()
+        lastEnd = 0
+        for m in ms:
+            if m.start >= lastEnd:
+                print("book", m.name.padRight(10, " "), m.start, "-", m.end)
+                lastEnd = m.end
+</textarea>
+<p><strong>Why it's safe:</strong> the meeting that ends first leaves the most time for everything else. Take any best schedule; swap its first meeting for the earliest-ending one. The schedule is still valid (it ends no later) and has the same size. So choosing the earliest-ending meeting never hurts. This “exchange argument” is the standard way to prove a greedy algorithm correct.</p>
+
+<h2>When greedy fails</h2>
+<p>Back in lesson 47, coin change with coins [1, 3, 4] for 6: greedy takes 4, then 1, then 1 (three coins), but 3 + 3 is two. And the 0/1 knapsack: grabbing the item with the best value per kilo can leave space you can't use. Greedy works for UK, US and euro coins because those coin systems were designed so it would.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def greedyCoins(coins: List[int], amount: int) -> int:
+        cs = coins.sorted()
+        count = 0
+        i = cs.size() - 1
+        while amount > 0 and i >= 0:
+            if cs[i] <= amount:
+                amount -= cs[i]
+                count += 1
+            else:
+                i -= 1
+        return count
+
+    static def main():
+        print("US coins, 63 cents:", Main.greedyCoins([1, 5, 10, 25], 63), "coins (optimal)")
+        print("coins 1,3,4 for 6: ", Main.greedyCoins([1, 3, 4], 6), "coins (optimal is 2)")
+</textarea>
+<div class="callout"><span class="label">How to check</span><p>Before trusting a greedy algorithm, try to break it. Hunt for a small counterexample, ideally by writing a brute-force solver and comparing answers on lots of random small inputs. If you can't break it, look for an exchange argument.</p></div>
+
+<h2>The fractional knapsack</h2>
+<p>If you can take <em>part</em> of an item (flour, fuel, gold dust), greedy by value per kilo is optimal: fill up with the most valuable stuff per kilo first.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Good:
+    name: str
+    kg: float
+    value: float
+    def init(self, name: str, kg: float, value: float):
+        self.name = name
+        self.kg = kg
+        self.value = value
+    def compareTo(self, o: Good) -> int:      # higher value per kg first
+        a = self.value / self.kg
+        b = o.value / o.kg
+        if a > b:
+            return -1
+        if a < b:
+            return 1
+        return 0
+
+class Main:
+    static def main():
+        goods = [new Good("saffron", 1, 300), new Good("silk", 4, 200), new Good("tea", 10, 100), new Good("spice", 3, 120)]
+        goods.sort()
+        room = 7.0
+        total = 0.0
+        for g in goods:
+            if room <= 0:
+                break
+            take = g.kg.min(room)
+            total += g.value * take / g.kg
+            room -= take
+            print("take", take, "kg of", g.name)
+        print("value:", total)
+</textarea>
+
+<div class="quiz"><p>Greedy by value-per-kilo is optimal for which knapsack?</p>
+<button>0/1 (whole items only)</button><button data-correct>Fractional (parts allowed)</button><button>Both</button>
+<p class="why">With whole items, a high-ratio item can waste space that a combination of others would fill better. With fractions, there's never wasted space.</p></div>
+
+<h2>Huffman coding</h2>
+<p>Normally every character takes 8 bits. But in English text, “e” is far more common than “z”. <dfn>Huffman coding</dfn> gives frequent characters short codes and rare ones long codes, and it's part of ZIP, PNG, JPEG and MP3.</p>
+<p>The greedy step: repeatedly take the two least frequent symbols (or groups) and join them under a new node whose count is their sum. Left edges are 0, right edges are 1. A min-heap (lesson 41) makes “take the two smallest” fast; here a sorted list keeps it short.</p>
+<textarea class="code" data-lang="quill" data-run>
+class HNode:
+    count: int
+    ch: str
+    left: HNode
+    right: HNode
+    order: int
+    def init(self, count: int, ch: str, order: int):
+        self.count = count
+        self.ch = ch
+        self.order = order
+    def compareTo(self, o: HNode) -> int:
+        if self.count != o.count:
+            return o.count - self.count        # largest first, so pop() gives the smallest
+        return o.order - self.order
+
+class Huffman:
+    static def codes(n: HNode, prefix: str, out: Map[str, str]):
+        if n.left == null:
+            out[n.ch] = prefix
+            return
+        Huffman.codes(n.left, prefix + "0", out)
+        Huffman.codes(n.right, prefix + "1", out)
+
+class Main:
+    static def main():
+        text = "this is an example of a huffman tree"
+        freq = new Map[str, int]()
+        for i in range(text.length()):
+            c = text.charAt(i)
+            freq[c] = freq.getOr(c, 0) + 1
+        nodes = new List[HNode]()
+        chars = freq.keys()
+        chars.sort()
+        order = 0
+        for c in chars:
+            nodes.add(new HNode(freq[c], c, order))
+            order += 1
+        while nodes.size() > 1:
+            nodes.sort()
+            a = nodes.pop()
+            b = nodes.pop()
+            parent = new HNode(a.count + b.count, "", order)
+            order += 1
+            parent.left = a
+            parent.right = b
+            nodes.add(parent)
+        codes = new Map[str, str]()
+        Huffman.codes(nodes[0], "", codes)
+        bits = 0
+        for c in chars:
+            label = c
+            if c == " ":
+                label = "space"
+            print(label.padRight(6, " "), freq[c], codes[c])
+            bits += freq[c] * codes[c].length()
+        print("plain:", text.length() * 8, "bits   huffman:", bits, "bits")
+</textarea>
+<p>No code is a prefix of another (they're all leaves of the tree), so a stream of bits can be decoded without separators.</p>
+
+<h2>Minimum spanning trees</h2>
+<p>Connect every town with roads at the least total cost. <dfn>Kruskal's algorithm</dfn> is greedy: sort all possible roads by cost, and take each one unless it would make a cycle. Union-find (lesson 43) answers “would it make a cycle?” instantly.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Road:
+    a: int
+    b: int
+    cost: int
+    def init(self, a: int, b: int, cost: int):
+        self.a = a
+        self.b = b
+        self.cost = cost
+    def compareTo(self, o: Road) -> int:
+        return self.cost - o.cost
+
+class Sets:
+    parent: Array[int]
+    def init(self, n: int):
+        self.parent = new Array[int](n)
+        for i in range(n):
+            self.parent[i] = i
+    def find(self, x: int) -> int:
+        while self.parent[x] != x:
+            self.parent[x] = self.parent[self.parent[x]]
+            x = self.parent[x]
+        return x
+    def union(self, a: int, b: int) -> bool:
+        ra = self.find(a)
+        rb = self.find(b)
+        if ra == rb:
+            return false
+        self.parent[ra] = rb
+        return true
+
+class Main:
+    static def main():
+        towns = ["Ashby", "Brook", "Corfe", "Dunmore", "Eaton"]
+        roads = [new Road(0, 1, 7), new Road(0, 3, 5), new Road(1, 2, 8), new Road(1, 3, 9),
+                 new Road(1, 4, 7), new Road(2, 4, 5), new Road(3, 4, 15), new Road(2, 3, 11)]
+        roads.sort()
+        s = new Sets(towns.size())
+        total = 0
+        for r in roads:
+            if s.union(r.a, r.b):
+                print("build", towns[r.a], "-", towns[r.b], "cost", r.cost)
+                total += r.cost
+        print("total", total)
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Assuming greedy works because it worked on one example.</li>
+<li>Sorting by the wrong key (start time instead of end time).</li>
+<li>Forgetting that greedy gives up on alternatives: when choices interact, you probably need DP or backtracking.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Show that “shortest meeting first” fails for interval scheduling with a three-meeting counterexample.</p>
+<details><summary>Show answer</summary><p>Meetings 1–5, 4–7 and 6–10. The shortest is 4–7, which clashes with both others, giving 1 meeting. Earliest-end gives 1–5 and 6–10: 2 meetings.</p></details></li>
+<li><p>Jump game: from position 0 of <code>[2, 3, 1, 1, 4]</code>, each value is the farthest you can jump. Can you reach the end? Track the farthest reachable index greedily.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def canReach(xs: List[int]) -> bool:
+        far = 0
+        for i in range(xs.size()):
+            if i > far:
+                return false
+            far = far.max(i + xs[i])
+        return true
+
+    static def main():
+        print(Main.canReach([2, 3, 1, 1, 4]), Main.canReach([3, 2, 1, 0, 4]))
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What's an exchange argument?</summary><p>Showing any optimal solution can be changed to include the greedy choice without getting worse, so the greedy choice is safe.</p></details>
+<details><summary>Name a problem where greedy fails and DP is needed.</summary><p>0/1 knapsack, or coin change with arbitrary coins.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Greedy: take the locally best choice, never undo it.</li>
+<li>Correct for interval scheduling (earliest end), fractional knapsack, Huffman, Kruskal.</li>
+<li>Wrong for 0/1 knapsack and general coin change: test with counterexamples and brute force.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concurrency patterns</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="76-concurrency-patterns">
+<main><article>
+<h1>Concurrency patterns</h1>
+<p class="lede">Lesson 27 introduced <code>Thread</code> and <code>Mutex</code> and the data races they prevent. Knowing the tools isn't the same as using them well. This lesson covers the patterns that make multithreaded programs both correct and actually faster: splitting work, balancing it, sharing it through queues, and avoiding deadlock. With real measurements of what works.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Split work across threads with fork–join, and combine the results.</li>
+<li>Diagnose and fix load imbalance, using measurements.</li>
+<li>Share work through a locked queue: worker pools and producer–consumer.</li>
+<li>Avoid deadlock with lock ordering.</li>
+<li>Prefer designs that need no locks: confinement and immutability.</li>
+</ul><p class="time">About 65 minutes.</p></section>
+
+<div class="callout"><span class="label">Threads in this browser course</span><p>The browser runner has one thread: <code>start()</code> runs a thread's <code>run()</code> to the end immediately. Every example here is correct under <em>any</em> interleaving, including that one, which is exactly the standard your real programs need. To see true parallelism, build the examples with <code>quill build</code> and run them in a terminal.</p></div>
+
+<h2>Fork–join</h2>
+<p>The simplest pattern: split the input into parts, start one thread per part (<em>fork</em>), wait for all of them (<em>join</em>), then combine their results. Each worker writes only its own fields, so no lock is needed. Results are read after <code>join</code>, which guarantees the thread has finished.</p>
+<textarea class="code" data-lang="quill" data-run>
+class SumWorker < Thread:
+    data: Array[int]
+    lo: int
+    hi: int
+    sum: int                        # written only by this worker
+    def init(self, data: Array[int], lo: int, hi: int):
+        self.data = data
+        self.lo = lo
+        self.hi = hi
+    def run(self):
+        for i in range(self.lo, self.hi):
+            self.sum += self.data[i]
+
+class Main:
+    static def main():
+        n = 1000000
+        data = new Array[int](n)
+        for i in range(n):
+            data[i] = i % 7
+        workers = new List[SumWorker]()
+        parts = 4
+        for p in range(parts):
+            workers.add(new SumWorker(data, p * n / parts, (p + 1) * n / parts))
+        for w in workers:
+            w.start()                   # fork
+        total = 0
+        for w in workers:
+            w.join()                    # join, then it's safe to read w.sum
+            total += w.sum
+        print("total:", total)
+</textarea>
+<p>The input array is shared but only <em>read</em>, which is safe. Notice <code>p * n / parts</code>: computing boundaries from the part number means no element is skipped or counted twice, even when <code>n</code> doesn't divide evenly.</p>
+
+<h2>Load balancing: a measured story</h2>
+<p>Counting the primes below 6 million is a classic parallel task. Split the range into equal parts and it should go 4× faster on 4 threads… Here are real timings (Apple Silicon, 6 performance and 12 efficiency cores, <code>quill build -O2</code>):</p>
+<table>
+<tr><th>Threads</th><th>Equal ranges</th><th>Interleaved (n, n+T, n+2T…)</th><th>Chunks from a shared queue</th></tr>
+<tr><td>1</td><td>0.67 s</td><td>0.59 s</td><td>0.60 s</td></tr>
+<tr><td>2</td><td>0.40 s</td><td><strong>0.60 s</strong></td><td>0.41 s</td></tr>
+<tr><td>4</td><td>0.27 s</td><td>0.35 s</td><td>0.24 s</td></tr>
+<tr><td>8</td><td>0.26 s</td><td>0.24 s</td><td>0.17 s</td></tr>
+<tr><td>16</td><td>0.16 s</td><td>0.18 s</td><td><strong>0.14 s</strong></td></tr>
+</table>
+<p>Two surprises, both caused by <dfn>load imbalance</dfn>: the job finishes only when the <em>slowest</em> thread does.</p>
+<ul>
+<li><strong>Equal ranges</strong> stall at 4 to 8 threads: testing big numbers takes longer than small ones, so the thread with the top range is always last.</li>
+<li><strong>Interleaving</strong> with 2 threads gave <em>no</em> speed-up: one thread got every even number (instantly rejected), the other got every odd one (all the real work).</li>
+</ul>
+<p>You can see the imbalance without a clock by counting work. Here each worker counts its trial divisions under each scheme:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Worker < Thread:
+    nums: List[int]
+    steps: int
+    def init(self):
+        self.nums = new List[int]()
+    def run(self):
+        for n in self.nums:
+            d = 2
+            while d * d <= n:
+                self.steps += 1
+                if n % d == 0:
+                    break
+                d += 1
+
+class Main:
+    static def report(name: str, ws: List[Worker]):
+        for w in ws:
+            w.start()
+        most = 0
+        total = 0
+        parts = new List[str]()
+        for w in ws:
+            w.join()
+            parts.add(str(w.steps))
+            total += w.steps
+            most = most.max(w.steps)
+        print(name.padRight(13, " "), " ".join(parts), "  ideal speed-up", str(100 * total / most / 100.0))
+
+    static def main():
+        limit = 40000
+        for scheme in ["equal ranges", "interleaved"]:
+            ws = new List[Worker]()
+            for t in range(2):
+                ws.add(new Worker())
+            for n in range(2, limit):
+                if scheme == "equal ranges":
+                    ws[n * 2 / limit].nums.add(n)
+                else:
+                    ws[n % 2].nums.add(n)
+            Main.report(scheme, ws)
+</textarea>
+<p>The “ideal speed-up” is total work divided by the busiest thread's work: the best possible result even with perfect hardware. Interleaving by 2 gives about 1.0: no speed-up at all, as measured.</p>
+
+<h2>Worker pools and a shared queue</h2>
+<p>The robust fix is <dfn>dynamic scheduling</dfn>: don't decide in advance who does what. Put the work in a shared queue, cut into many small chunks; each worker takes a chunk, does it, and comes back for more. Fast workers simply take more chunks. Only taking a chunk needs the lock, so contention is tiny.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Work:                          # hands out chunks of the range [0, limit)
+    next: int
+    limit: int
+    chunk: int
+    lock: Mutex
+    def init(self, limit: int, chunk: int):
+        self.limit = limit
+        self.chunk = chunk
+        self.lock = new Mutex()
+    def take(self) -> int:           # start of the next chunk, or -1 when all handed out
+        self.lock.lock()
+        start = self.next
+        if start < self.limit:
+            self.next += self.chunk
+        self.lock.unlock()
+        if start >= self.limit:
+            return -1
+        return start
+
+class PrimeWorker < Thread:
+    work: Work
+    found: int
+    chunks: int
+    def init(self, work: Work):
+        self.work = work
+    def run(self):
+        start = self.work.take()
+        while start >= 0:
+            self.chunks += 1
+            end = (start + self.work.chunk).min(self.work.limit)
+            for n in range(start, end):
+                if Main.isPrime(n):
+                    self.found += 1
+            start = self.work.take()
+
+class Main:
+    static def isPrime(n: int) -> bool:
+        if n < 2:
+            return false
+        d = 2
+        while d * d <= n:
+            if n % d == 0:
+                return false
+            d += 1
+        return true
+
+    static def main():
+        work = new Work(200000, 5000)
+        ws = new List[PrimeWorker]()
+        for t in range(4):
+            ws.add(new PrimeWorker(work))
+        for w in ws:
+            w.start()
+        total = 0
+        chunks = 0
+        for w in ws:
+            w.join()
+            total += w.found
+            chunks += w.chunks
+        print("primes below 200000:", total, " chunks processed:", chunks)
+</textarea>
+<p>Chunk size is a trade-off: too small and threads spend their time fighting over the lock; too big and you're back to imbalance at the end. Aim for many more chunks than threads (here 40 chunks for 4 threads). How the chunks are shared out differs every run natively (and in the browser one worker takes them all), but the answer is always the same. That's the goal.</p>
+
+<div class="quiz"><p>Why did adding a second thread give no speed-up with interleaving?</p>
+<button>The mutex was too slow</button><button data-correct>One thread got all the even numbers, which are rejected instantly, so the other did nearly all the work</button><button>Two threads can't run at once</button>
+<p class="why">Total time is set by the busiest thread. Count each thread's work to find imbalance.</p></div>
+
+<h2>Producer–consumer</h2>
+<p>Often work isn't known up front: one thread <em>produces</em> items (reading files, receiving messages), others <em>consume</em> them. They meet at a locked queue. Quill has no condition variables yet, so a consumer that finds the queue empty sleeps briefly and checks again. Consumers stop when they've handled the agreed total, never by waiting on a flag that might never be set.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Channel:                        # a locked queue of strings
+    items: List[str]
+    head: int
+    taken: int
+    lock: Mutex
+    def init(self):
+        self.items = new List[str]()
+        self.lock = new Mutex()
+    def send(self, s: str):
+        self.lock.lock()
+        self.items.add(s)
+        self.lock.unlock()
+    def receive(self) -> str:         # null if nothing is waiting right now
+        self.lock.lock()
+        s: str = null
+        if self.head < self.items.size():
+            s = self.items[self.head]
+            self.head += 1
+            self.taken += 1
+        self.lock.unlock()
+        return s
+    def takenSoFar(self) -> int:
+        self.lock.lock()
+        n = self.taken
+        self.lock.unlock()
+        return n
+
+class Producer < Thread:
+    ch: Channel
+    lines: List[str]
+    def init(self, ch: Channel, lines: List[str]):
+        self.ch = ch
+        self.lines = lines
+    def run(self):
+        for l in self.lines:
+            self.ch.send(l)
+
+class Consumer < Thread:
+    ch: Channel
+    total: int                        # how many items exist in all
+    words: int
+    handled: int
+    def init(self, ch: Channel, total: int):
+        self.ch = ch
+        self.total = total
+    def run(self):
+        while self.ch.takenSoFar() < self.total:
+            line = self.ch.receive()
+            if line == null:
+                Thread.sleep(1)       # nothing yet: wait a moment and look again
+            else:
+                self.words += line.split(" ").size()
+                self.handled += 1
+
+class Main:
+    static def main():
+        a = ["the quick brown fox", "jumps over", "the lazy dog"]
+        b = ["concurrency is not parallelism", "but it helps"]
+        ch = new Channel()
+        producers = [new Producer(ch, a), new Producer(ch, b)]
+        consumers = [new Consumer(ch, 5), new Consumer(ch, 5)]
+        for p in producers:
+            p.start()
+        for c in consumers:
+            c.start()
+        words = 0
+        handled = 0
+        for p in producers:
+            p.join()
+        for c in consumers:
+            c.join()
+            words += c.words
+            handled += c.handled
+        print("lines:", handled, " words:", words)
+</textarea>
+<p>Every access to the shared queue, even the read in <code>takenSoFar</code>, holds the lock (lesson 27: an unlocked read can see a half-updated object). Each consumer counts its own words in its own fields, and the main thread adds them up after <code>join</code>.</p>
+
+<h2>Deadlock</h2>
+<p>Two threads, two locks. Thread A locks the <code>from</code> account, then the <code>to</code> account. Thread B transfers the other way: locks <code>to</code>, then <code>from</code>. If each grabs its first lock at the same moment, each waits forever for the other's. That's a <dfn>deadlock</dfn>: the program freezes with no error.</p>
+<textarea class="code" data-lang="quill">
+# DEADLOCK-PRONE: lock order depends on the direction of the transfer
+def transfer(self, from: Account, to: Account, n: int):
+    from.lock.lock()
+    to.lock.lock()          # A holds ada, wants bo; B holds bo, wants ada: stuck forever
+    ...
+
+# FIXED: always lock in one global order (here, by account id)
+def transfer(self, from: Account, to: Account, n: int):
+    first = from
+    second = to
+    if to.id < from.id:
+        first = to
+        second = from
+    first.lock.lock()
+    second.lock.lock()
+    from.balance -= n
+    to.balance += n
+    second.lock.unlock()
+    first.lock.unlock()
+</textarea>
+<p>The rule: <strong>if a thread ever holds two locks, every thread must take them in the same order.</strong> Better still, design so that no thread needs two locks at once. Quill's <code>Mutex</code> is also not re-entrant: a thread that locks a mutex it already holds deadlocks with itself, so don't call a locking method from inside another method holding the same lock.</p>
+
+<h2>The best lock is no lock</h2>
+<ul>
+<li><strong>Confinement</strong>: give each thread its own data (like <code>SumWorker.sum</code>), and combine after <code>join</code>. No sharing, no races.</li>
+<li><strong>Immutability</strong>: data that nobody changes can be read by any number of threads (lesson 57). Build it before starting the threads.</li>
+<li><strong>Message passing</strong>: threads share only a queue, and each item belongs to exactly one thread at a time.</li>
+</ul>
+<p>And check your work: build with <code>quill run --sanitize thread</code>, which reports data races as they happen (lesson 60).</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Reading a worker's results before <code>join</code>.</li>
+<li>Assuming equal-sized parts take equal time.</li>
+<li>Waiting for a condition that depends on an ordering the threads don't guarantee.</li>
+<li>Holding a lock while doing slow work (I/O, long computations): other threads queue up behind it.</li>
+<li>Using <code>Thread.sleep</code> to “fix” a race.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Make the fork–join sum find the maximum and minimum too, still without any lock.</p></li>
+<li><p>Add a <code>stats()</code> line to the worker-pool example showing the smallest and largest number of chunks any worker took. Build it natively and run it several times. What changes between runs?</p></li>
+<li><p>Write a bounded channel: <code>send</code> waits (sleeping briefly) while the queue holds 10 items. Explain why it would hang in this browser runner if the producer starts first, and why that's a hint about a real-world risk.</p>
+<details><summary>Show answer (why it hangs)</summary><p>Here threads run one at a time to completion, so a producer that fills the buffer waits forever for a consumer that hasn't started. Natively it works, but only because threads truly run together. The general lesson: a design that relies on another thread making progress can deadlock if scheduling, thread counts or startup order change.</p></details></li>
+<li><p>Implement the lock-ordered <code>transfer</code> and run 4 threads doing 1000 random transfers each between 5 accounts. Check that the total money never changes.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>When is it safe to read a worker thread's fields?</summary><p>After <code>join</code> returns (or under the same lock it writes them with).</p></details>
+<details><summary>Why do small chunks from a shared queue balance load?</summary><p>Threads that finish early take more chunks, so all finish at about the same time.</p></details>
+<details><summary>What one rule prevents lock-ordering deadlocks?</summary><p>All threads acquire multiple locks in the same global order.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Fork–join with confined results needs no locks.</li>
+<li>Speed-up is limited by the busiest thread; measure and balance dynamically.</li>
+<li>Queues connect producers, consumers and worker pools; lock every shared access.</li>
+<li>Consistent lock order prevents deadlock; no sharing prevents everything.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

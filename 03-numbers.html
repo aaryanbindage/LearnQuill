@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Numbers and arithmetic</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="03-numbers">
+<main><article>
+<h1>Numbers and arithmetic</h1>
+<p class="lede">Computers are, at heart, very fast calculators. In this lesson you'll do arithmetic in Quill and learn the two kinds of number it has, plus the surprises that catch every programmer once: integer division, remainders, rounding and overflow.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Use the arithmetic operators <code>+ - * / %</code> and understand their order.</li>
+<li>Know when division gives a whole number and when it gives a decimal.</li>
+<li>Use the remainder operator <code>%</code> for real tasks.</li>
+<li>Round, clamp and convert numbers with number methods.</li>
+<li>Understand how floats print, and what “overflow” means.</li>
+</ul><p class="time">About 40 minutes.</p></section>
+
+<h2>The operators</h2>
+<table>
+<tr><th>Operator</th><th>Meaning</th><th>Example</th><th>Result</th></tr>
+<tr><td><code>+</code></td><td>add</td><td><code>7 + 2</code></td><td>9</td></tr>
+<tr><td><code>-</code></td><td>subtract</td><td><code>7 - 2</code></td><td>5</td></tr>
+<tr><td><code>*</code></td><td>multiply</td><td><code>7 * 2</code></td><td>14</td></tr>
+<tr><td><code>/</code></td><td>divide</td><td><code>7 / 2</code></td><td>3 (see below!)</td></tr>
+<tr><td><code>%</code></td><td>remainder</td><td><code>7 % 2</code></td><td>1</td></tr>
+</table>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print(7 + 2, 7 - 2, 7 * 2, 7 / 2, 7 % 2)
+        print(3 + 4 * 2)      # multiplication happens first
+        print((3 + 4) * 2)    # brackets go first
+        print(-5 + 2)
+</textarea>
+<p>Quill follows the order you learned in maths: <code>*</code>, <code>/</code> and <code>%</code> happen before <code>+</code> and <code>-</code>, and brackets override everything. When in doubt, add brackets. They cost nothing and make your intent obvious.</p>
+
+<h2>Two kinds of number</h2>
+<p>An <code>int</code> is a whole number. A <code>float</code> (short for “floating-point number”) has a fractional part. Which one you get depends on how you write it: <code>2</code> is an <code>int</code>, <code>2.0</code> is a <code>float</code>.</p>
+<h3>Integer division</h3>
+<p>When <strong>both</strong> sides of <code>/</code> are <code>int</code>, the result is an <code>int</code>: the answer with the fractional part chopped off. If <strong>either</strong> side is a <code>float</code>, you get a <code>float</code>.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print(7 / 2)         # int / int: 3
+        print(7.0 / 2)       # float / int: 3.5
+        print(7 / 2.0)       # int / float: 3.5
+        slices = 10
+        people = 4
+        print("each person gets", slices / people, "whole slices")
+        print("or exactly", float(slices) / people)
+</textarea>
+<div class="callout warn"><span class="label">Watch out</span>
+<p>Integer division is a very common surprise: <code>1 / 2</code> is <code>0</code>, not 0.5. If you want a decimal answer from two ints, convert one of them: <code>float(a) / b</code>.</p></div>
+<p>Integer division always chops towards zero, so <code>-7 / 2</code> is <code>-3</code>. And dividing an int by zero is a mistake you must avoid: there's no sensible answer. (On this site it stops the program with a message. A natively compiled program doesn't check, and gives nonsense.)</p>
+
+<h3>The remainder operator</h3>
+<p><code>a % b</code> gives what's left over after dividing <code>a</code> by <code>b</code> as whole numbers. It's more useful than it sounds:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print(17 % 5)            # 17 = 3 * 5 + 2, so 2
+        print(10 % 2, 11 % 2)    # 0 means even, 1 means odd
+        totalMinutes = 135
+        print(totalMinutes / 60, "hours and", totalMinutes % 60, "minutes")
+        n = 4728
+        print("last digit:", n % 10)
+</textarea>
+<ul>
+<li><code>n % 2 == 0</code> tests whether <code>n</code> is even.</li>
+<li><code>/</code> and <code>%</code> together split a quantity into units: minutes into hours and minutes, pence into pounds and pence.</li>
+<li><code>% 10</code> gives the last digit; <code>/ 10</code> removes it.</li>
+</ul>
+
+<div class="quiz"><p>What is <code>23 / 5</code> and <code>23 % 5</code>?</p>
+<button>4.6 and 0</button><button data-correct>4 and 3</button><button>4 and 0.6</button>
+<p class="why">Both are ints, so <code>/</code> gives the whole part, 4. Four fives make 20, leaving a remainder of 3.</p></div>
+
+<h2>How floats print</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print(2.5, 7.0, 1.0 / 3.0)
+        print(0.1 + 0.2)
+        print(123456789.0)
+</textarea>
+<p><code>print</code> shows floats with up to six significant digits, which keeps output tidy: <code>7.0</code> prints as <code>7</code>, and a third prints as <code>0.333333</code>. Very large or small values switch to scientific notation: <code>1.23457e+08</code> means 1.23457 × 10<sup>8</sup>.</p>
+<div class="callout"><span class="label">Floats are approximations</span>
+<p>A float stores a number in binary using 64 bits, so most decimals (like 0.1) can't be stored exactly, only very closely. <code>0.1 + 0.2</code> is really 0.30000000000000004, which <code>print</code> rounds to 0.3. This is true in every language. It matters when you compare floats with <code>==</code>, and it's why money is often counted in whole pence using <code>int</code>.</p></div>
+
+<h2>Number methods</h2>
+<p>Numbers have <dfn>methods</dfn>: operations you call with a dot after the value. They return a new value and leave the original alone.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        x = 3.7
+        print(x.round(), x.floor(), x.ceil())    # float -> int
+        print((2.5).round(), (-2.5).round())    # halves round away from zero
+        n = -12
+        print(n.abs(), n.sign(), (2).pow(10))
+        print((15).clamp(0, 10), (7).min(3), (7).max(3))
+        print((42).isEven(), (255).toHex(), (5).toBinary())
+</textarea>
+<table>
+<tr><th>On <code>int</code></th><th>On <code>float</code></th></tr>
+<tr><td><code>abs()</code> <code>sign()</code> <code>pow(e)</code> <code>min(o)</code> <code>max(o)</code> <code>clamp(lo, hi)</code> <code>isEven()</code> <code>isOdd()</code> <code>toHex()</code> <code>toBinary()</code> <code>toFloat()</code></td><td><code>round()</code> <code>floor()</code> <code>ceil()</code> <code>abs()</code> <code>sign()</code> <code>min(o)</code> <code>max(o)</code> <code>clamp(lo, hi)</code> <code>isNaN()</code> <code>toInt()</code></td></tr>
+</table>
+<p>When you call a method directly on a number you've typed in, put it in brackets, like <code>(2).pow(10)</code>, so the dot isn't mistaken for a decimal point. On a variable you don't need them: <code>n.abs()</code>.</p>
+<p><code>round</code>, <code>floor</code> and <code>ceil</code> on a float give back an <code>int</code>. <code>floor</code> goes down, <code>ceil</code> goes up, and <code>round</code> goes to the nearest (with .5 going away from zero).</p>
+
+<h2>Other ways to write integers</h2>
+<p>Programmers working close to the hardware often write numbers in hexadecimal (base 16) or binary (base 2). Quill accepts both, and lets you put <code>_</code> between digits to make long ones readable:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print(0xFF, 0b1010, 0xDEAD_BEEF)
+        print((255).toHex(), (10).toBinary())
+</textarea>
+
+<h2>How big can an int be?</h2>
+<p>An <code>int</code> is stored in 64 bits, so it holds whole numbers from about −9.2 quintillion to +9.2 quintillion (−2<sup>63</sup> to 2<sup>63</sup> − 1). That's big enough for almost anything. Go past the top and the value <dfn>wraps around</dfn> to the most negative number, like a car's odometer rolling over:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        biggest = 9223372036854775807
+        print(biggest)
+        print(biggest + 1)
+</textarea>
+<p>This is called <dfn>overflow</dfn>. It's rare in everyday programs, but worth knowing about when you multiply big numbers together.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Expecting <code>5 / 2</code> to be 2.5. Two ints give an int: 2.</li>
+<li>Writing <code>1e6</code> for a million. Quill doesn't have that notation: write <code>1000000</code>.</li>
+<li>Comparing floats with <code>==</code> after calculations: <code>0.1 + 0.2 == 0.3</code> is <code>false</code>. Check that the difference is tiny instead: <code>(a - b).abs() &lt; 0.000001</code>.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>A film is 137 minutes long. Print how long it is in hours and minutes, like <code>2 h 17 min</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        minutes = 137
+        print(minutes / 60, "h", minutes % 60, "min")
+</textarea></details></li>
+<li><p>Convert 100 degrees Fahrenheit to Celsius using <code>(f - 32) * 5 / 9</code>. Make sure you get a decimal answer, then also print it rounded to the nearest whole degree.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        f = 100.0
+        c = (f - 32) * 5 / 9
+        print(c)
+        print(c.round())
+</textarea></details></li>
+<li><p>Print the sum of the digits of 4728 using only <code>/</code> and <code>%</code> (no loops yet).</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        n = 4728
+        a = n % 10
+        b = (n / 10) % 10
+        c = (n / 100) % 10
+        d = n / 1000
+        print(a + b + c + d)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>When does <code>/</code> give a float?</summary><p>When at least one side is a <code>float</code>. Two ints give an int, with the fractional part chopped off.</p></details>
+<details><summary>How do you test whether a number is odd?</summary><p><code>n % 2 == 1</code> for positive numbers, or simply <code>n.isOdd()</code>, which also works for negatives.</p></details>
+<details><summary>What does <code>(3.5).floor()</code> return, and what type is it?</summary><p><code>3</code>, an <code>int</code>.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>+ - * / %</code>, with the usual order of operations; brackets first.</li>
+<li><code>int / int</code> chops to a whole number. Make one side a float to get a decimal.</li>
+<li><code>%</code> gives the remainder: great for even/odd tests, last digits and splitting units.</li>
+<li>Floats are approximate and print with up to 6 significant digits.</li>
+<li>Number methods like <code>round()</code>, <code>abs()</code>, <code>pow()</code> and <code>clamp()</code> return new values.</li>
+<li>Ints are 64-bit and wrap around on overflow.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

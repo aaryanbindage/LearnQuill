@@ -1,0 +1,1041 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build a language 4: variables, scope and functions</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="69-variables-scope">
+<main><article>
+<h1>Build a language 4: variables, scope and functions</h1>
+<p class="lede">A calculator becomes a programming language when it gets statements, variables that change, control flow and functions. This lesson adds all of them to Pip. The most interesting part is <em>scope</em>: which variable a name refers to, and how functions remember the variables around them (closures).</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Parse and execute statements: <code>let</code>, assignment, <code>print</code>, <code>if</code>, <code>while</code>, blocks.</li>
+<li>Implement nested scopes with a chain of environments.</li>
+<li>Add functions as values, with parameters, <code>return</code> and recursion.</li>
+<li>Understand closures and lexical scope.</li>
+<li>See why closures and reference counting don't mix.</li>
+</ul><p class="time">About 75 minutes.</p></section>
+
+<h2>Expressions and statements</h2>
+<p>An expression produces a value (<code>x + 1</code>). A statement <em>does</em> something (<code>print x</code>, <code>let x = 1</code>, <code>while …</code>). So statement nodes get an <code>exec</code> method instead of <code>eval</code>. Pip's statement grammar:</p>
+<textarea class="code" data-lang="text">
+program   → statement* EOF
+statement → "let" NAME "=" expression NL
+          | "print" expression NL
+          | "if" expression block ( "else" ( "if" … | block ) )?
+          | "while" expression block
+          | "fn" NAME "(" params? ")" block
+          | "return" expression? NL
+          | block
+          | expression ( "=" expression )? NL      # assignment or a call
+block     → "{" statement* "}"
+</textarea>
+<p>Assignment is parsed as an expression followed by <code>=</code>. Only then does the parser check that the left side is something assignable (a name, or <code>list[i]</code>). <code>3 = x</code> parses as far as the <code>=</code> and is then rejected.</p>
+
+<h2>Environments and scope</h2>
+<p>Each block gets a new <dfn>environment</dfn>: a map of names to values, plus a pointer to the enclosing environment. Looking up a name walks outward along the chain until it's found. <code>let</code> always creates the name in the <em>current</em> environment; assignment finds the nearest existing one and changes it.</p>
+<pre>  global env:  total=10, xs=[…], len=&lt;builtin&gt;
+      ▲
+  block env:   i=3                       ◀── while body
+      ▲
+  inner env:   total="shadow"            ◀── a let inside an if: hides the outer total</pre>
+
+<h2>The full interpreter</h2>
+<p>Here's all of Pip: the lexer from lesson 66, the nodes (now with statements, functions and environments), and the parser, extended with statements. It's about 900 lines of Quill.</p>
+<textarea class="code" data-lang="quill" data-module="lexer.ql">
+class Token:
+    kind: str                # "num" "str" "id" "kw" "op" "nl" "eof"
+    text: str
+    line: int
+    def init(self, kind: str, text: str, line: int):
+        self.kind = kind
+        self.text = text
+        self.line = line
+    def toString(self) -&gt; str:
+        if self.kind == "nl" or self.kind == "eof":
+            return self.kind
+        return self.kind + ":" + self.text
+
+class PipError &lt; Error:
+    line: int
+    def init(self, line: int, msg: str):
+        super.init("line " + str(line) + ": " + msg)
+        self.line = line
+
+class Lexer:
+    src: str
+    pos: int
+    line: int
+    depth: int               # open ( and [ : newlines inside them don't end statements
+    tokens: List[Token]
+    keywords: Set[str]
+
+    def init(self, src: str):
+        self.src = src
+        self.line = 1
+        self.tokens = new List[Token]()
+        self.keywords = new Set[str]()
+        for k in ["let", "fn", "return", "if", "else", "while", "print", "true", "false", "nil", "and", "or", "not"]:
+            self.keywords.add(k)
+
+    static def isDigit(c: str) -&gt; bool:
+        return c != "" and c.byteAt(0) &gt;= 48 and c.byteAt(0) &lt;= 57
+
+    static def isAlpha(c: str) -&gt; bool:
+        if c == "":
+            return false
+        b = c.byteAt(0)
+        return (b &gt;= 65 and b &lt;= 90) or (b &gt;= 97 and b &lt;= 122) or b == 95
+
+    def peek(self, ahead: int) -&gt; str:
+        i = self.pos + ahead
+        if i &gt;= self.src.length():
+            return ""
+        return self.src.charAt(i)
+
+    def add(self, kind: str, text: str):
+        self.tokens.add(new Token(kind, text, self.line))
+
+    def endLine(self):
+        if self.depth == 0 and not self.tokens.isEmpty() and self.tokens[self.tokens.size() - 1].kind != "nl":
+            self.add("nl", "")
+
+    def tokenize(self) -&gt; List[Token]:
+        while self.pos &lt; self.src.length():
+            c = self.peek(0)
+            if c == " " or c == "\t" or c == "\r":
+                self.pos += 1
+            elif c == "#":
+                while self.pos &lt; self.src.length() and self.peek(0) != "\n":
+                    self.pos += 1
+            elif c == "\n":
+                self.endLine()
+                self.line += 1
+                self.pos += 1
+            elif Lexer.isDigit(c):
+                start = self.pos
+                while Lexer.isDigit(self.peek(0)):
+                    self.pos += 1
+                if self.peek(0) == "." and Lexer.isDigit(self.peek(1)):
+                    self.pos += 1
+                    while Lexer.isDigit(self.peek(0)):
+                        self.pos += 1
+                self.add("num", self.src.substring(start, self.pos))
+            elif Lexer.isAlpha(c):
+                start = self.pos
+                while Lexer.isAlpha(self.peek(0)) or Lexer.isDigit(self.peek(0)):
+                    self.pos += 1
+                word = self.src.substring(start, self.pos)
+                if self.keywords.has(word):
+                    self.add("kw", word)
+                else:
+                    self.add("id", word)
+            elif c == "\"":
+                self.pos += 1
+                start = self.pos
+                while self.peek(0) != "\"":
+                    if self.peek(0) == "" or self.peek(0) == "\n":
+                        throw new PipError(self.line, "unterminated string")
+                    self.pos += 1
+                self.add("str", self.src.substring(start, self.pos))
+                self.pos += 1
+            else:
+                two = c + self.peek(1)
+                if two == "==" or two == "!=" or two == "&lt;=" or two == "&gt;=":
+                    self.add("op", two)
+                    self.pos += 2
+                elif "+-*/%&lt;&gt;=(){}[],".contains(c):
+                    if c == "(" or c == "[":
+                        self.depth += 1
+                    elif (c == ")" or c == "]") and self.depth &gt; 0:
+                        self.depth -= 1
+                    self.add("op", c)
+                    self.pos += 1
+                else:
+                    throw new PipError(self.line, "unexpected character '" + c + "'")
+        self.endLine()
+        self.add("eof", "")
+        return self.tokens
+</textarea>
+<textarea class="code" data-lang="quill" data-module="ast.ql">
+bring lexer
+
+# ---------- values ----------
+class Value:
+    kind: str                # "num" "str" "bool" "nil" "list" "fn" "native"
+    num: float
+    s: str
+    b: bool
+    items: List[Value]
+    fn: FnExpr
+    closure: Env
+
+    static def number(n: float) -&gt; Value:
+        v = new Value()
+        v.kind = "num"
+        v.num = n
+        return v
+    static def text(s: str) -&gt; Value:
+        v = new Value()
+        v.kind = "str"
+        v.s = s
+        return v
+    static def boolean(b: bool) -&gt; Value:
+        v = new Value()
+        v.kind = "bool"
+        v.b = b
+        return v
+    static def nil() -&gt; Value:
+        v = new Value()
+        v.kind = "nil"
+        return v
+    static def native(name: str) -&gt; Value:
+        v = new Value()
+        v.kind = "native"
+        v.s = name
+        return v
+
+    def truthy(self) -&gt; bool:
+        if self.kind == "nil":
+            return false
+        if self.kind == "bool":
+            return self.b
+        return true
+
+    def equals(self, o: Value) -&gt; bool:
+        if self.kind != o.kind:
+            return false
+        if self.kind == "num":
+            return self.num == o.num
+        if self.kind == "str":
+            return self.s == o.s
+        if self.kind == "bool":
+            return self.b == o.b
+        if self.kind == "nil":
+            return true
+        return self == o            # lists and functions: same object
+
+    def show(self) -&gt; str:
+        if self.kind == "num":
+            if self.num == self.num.floor() and self.num.abs() &lt; 1000000000000000.0:
+                return str(self.num.floor())
+            return str(self.num)
+        if self.kind == "str":
+            return self.s
+        if self.kind == "bool":
+            return str(self.b)
+        if self.kind == "nil":
+            return "nil"
+        if self.kind == "list":
+            parts = new List[str]()
+            for x in self.items:
+                parts.add(x.show())
+            return "[" + ", ".join(parts) + "]"
+        if self.kind == "fn":
+            return "&lt;fn " + self.fn.name + "&gt;"
+        return "&lt;builtin " + self.s + "&gt;"
+
+# ---------- environments ----------
+class Env:
+    vars: Map[str, Value]
+    parent: Env
+    def init(self, parent: Env):
+        self.vars = new Map[str, Value]()
+        self.parent = parent
+    def define(self, name: str, v: Value):
+        self.vars[name] = v
+    def lookup(self, name: str, line: int) -&gt; Value:
+        e = self
+        while e != null:
+            if e.vars.has(name):
+                return e.vars[name]
+            e = e.parent
+        throw new PipError(line, "undefined variable '" + name + "'")
+    def assign(self, name: str, v: Value, line: int):
+        e = self
+        while e != null:
+            if e.vars.has(name):
+                e.vars[name] = v
+                return
+            e = e.parent
+        throw new PipError(line, "assignment to undefined variable '" + name + "' (use let)")
+
+class Ctx:                       # interpreter-wide state
+    depth: int
+    out: List[str]
+    def init(self):
+        self.out = new List[str]()
+
+class ReturnSignal &lt; Error:
+    value: Value
+    def init(self, v: Value):
+        super.init("return outside a function")
+        self.value = v
+
+# ---------- expressions ----------
+abstract class Expr:
+    line: int
+    abstract def show(self) -&gt; str
+    abstract def eval(self, cx: Ctx, env: Env) -&gt; Value
+
+class Num &lt; Expr:
+    value: float
+    def init(self, line: int, v: float):
+        self.line = line
+        self.value = v
+    def show(self) -&gt; str:
+        return Value.number(self.value).show()
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        return Value.number(self.value)
+
+class Str &lt; Expr:
+    value: str
+    def init(self, line: int, v: str):
+        self.line = line
+        self.value = v
+    def show(self) -&gt; str:
+        return "\"" + self.value + "\""
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        return Value.text(self.value)
+
+class Lit &lt; Expr:                # true false nil
+    word: str
+    def init(self, line: int, w: str):
+        self.line = line
+        self.word = w
+    def show(self) -&gt; str:
+        return self.word
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        if self.word == "nil":
+            return Value.nil()
+        return Value.boolean(self.word == "true")
+
+class Var &lt; Expr:
+    name: str
+    def init(self, line: int, name: str):
+        self.line = line
+        self.name = name
+    def show(self) -&gt; str:
+        return self.name
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        return env.lookup(self.name, self.line)
+
+class Unary &lt; Expr:
+    op: str
+    e: Expr
+    def init(self, line: int, op: str, e: Expr):
+        self.line = line
+        self.op = op
+        self.e = e
+    def show(self) -&gt; str:
+        return "(" + self.op + " " + self.e.show() + ")"
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        v = self.e.eval(cx, env)
+        if self.op == "not":
+            return Value.boolean(not v.truthy())
+        if v.kind != "num":
+            throw new PipError(self.line, "can't negate a " + v.kind)
+        return Value.number(-v.num)
+
+class Binary &lt; Expr:
+    op: str
+    l: Expr
+    r: Expr
+    def init(self, line: int, op: str, l: Expr, r: Expr):
+        self.line = line
+        self.op = op
+        self.l = l
+        self.r = r
+    def show(self) -&gt; str:
+        return "(" + self.op + " " + self.l.show() + " " + self.r.show() + ")"
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        op = self.op
+        if op == "and":                              # short-circuit: maybe skip the right side
+            a = self.l.eval(cx, env)
+            if not a.truthy():
+                return a
+            return self.r.eval(cx, env)
+        if op == "or":
+            a = self.l.eval(cx, env)
+            if a.truthy():
+                return a
+            return self.r.eval(cx, env)
+        a = self.l.eval(cx, env)
+        b = self.r.eval(cx, env)
+        if op == "==":
+            return Value.boolean(a.equals(b))
+        if op == "!=":
+            return Value.boolean(not a.equals(b))
+        if op == "+" and (a.kind == "str" or b.kind == "str"):
+            return Value.text(a.show() + b.show())
+        if op == "+" and a.kind == "list" and b.kind == "list":
+            v = new Value()
+            v.kind = "list"
+            v.items = a.items.copy()
+            for x in b.items:
+                v.items.add(x)
+            return v
+        if a.kind != "num" or b.kind != "num":
+            throw new PipError(self.line, "can't use '" + op + "' on " + a.kind + " and " + b.kind)
+        x = a.num
+        y = b.num
+        if op == "+":
+            return Value.number(x + y)
+        if op == "-":
+            return Value.number(x - y)
+        if op == "*":
+            return Value.number(x * y)
+        if op == "/" or op == "%":
+            if y == 0.0:
+                throw new PipError(self.line, "division by zero")
+            if op == "/":
+                return Value.number(x / y)
+            return Value.number(x - y * (x / y).floor())
+        if op == "&lt;":
+            return Value.boolean(x &lt; y)
+        if op == "&lt;=":
+            return Value.boolean(x &lt;= y)
+        if op == "&gt;":
+            return Value.boolean(x &gt; y)
+        return Value.boolean(x &gt;= y)
+
+class ListLit &lt; Expr:
+    items: List[Expr]
+    def init(self, line: int, items: List[Expr]):
+        self.line = line
+        self.items = items
+    def show(self) -&gt; str:
+        parts = new List[str]()
+        for e in self.items:
+            parts.add(e.show())
+        return "[" + " ".join(parts) + "]"
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        v = new Value()
+        v.kind = "list"
+        v.items = new List[Value]()
+        for e in self.items:
+            v.items.add(e.eval(cx, env))
+        return v
+
+class Index &lt; Expr:
+    target: Expr
+    index: Expr
+    def init(self, line: int, t: Expr, i: Expr):
+        self.line = line
+        self.target = t
+        self.index = i
+    def show(self) -&gt; str:
+        return "(index " + self.target.show() + " " + self.index.show() + ")"
+    def position(self, cx: Ctx, env: Env, list: Value) -&gt; int:
+        if list.kind != "list" and list.kind != "str":
+            throw new PipError(self.line, "can't index a " + list.kind)
+        i = self.index.eval(cx, env)
+        if i.kind != "num":
+            throw new PipError(self.line, "index must be a number")
+        n = i.num.floor()
+        size = 0
+        if list.kind == "list":
+            size = list.items.size()
+        else:
+            size = list.s.length()
+        if n &lt; 0 or n &gt;= size:
+            throw new PipError(self.line, "index " + str(n) + " out of range (size " + str(size) + ")")
+        return n
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        t = self.target.eval(cx, env)
+        n = self.position(cx, env, t)
+        if t.kind == "str":
+            return Value.text(t.s.charAt(n))
+        return t.items[n]
+
+class FnExpr &lt; Expr:
+    name: str
+    params: List[str]
+    body: List[Stmt]
+    def init(self, line: int, name: str, params: List[str], body: List[Stmt]):
+        self.line = line
+        self.name = name
+        self.params = params
+        self.body = body
+    def show(self) -&gt; str:
+        return "(fn " + self.name + " (" + " ".join(self.params) + ") ...)"
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        v = new Value()
+        v.kind = "fn"
+        v.fn = self
+        v.closure = env                  # remember where it was made: a closure
+        return v
+
+class Call &lt; Expr:
+    callee: Expr
+    args: List[Expr]
+    def init(self, line: int, callee: Expr, args: List[Expr]):
+        self.line = line
+        self.callee = callee
+        self.args = args
+    def show(self) -&gt; str:
+        parts = new List[str]()
+        parts.add(self.callee.show())
+        for a in self.args:
+            parts.add(a.show())
+        return "(call " + " ".join(parts) + ")"
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        f = self.callee.eval(cx, env)
+        vals = new List[Value]()
+        for a in self.args:
+            vals.add(a.eval(cx, env))
+        if f.kind == "native":
+            return Builtins.call(f.s, vals, self.line)
+        if f.kind != "fn":
+            throw new PipError(self.line, "can't call a " + f.kind)
+        if vals.size() != f.fn.params.size():
+            throw new PipError(self.line, f.fn.name + " takes " + str(f.fn.params.size()) + " argument(s), got " + str(vals.size()))
+        if cx.depth &gt; 150:
+            throw new PipError(self.line, "too much recursion in " + f.fn.name)
+        local = new Env(f.closure)
+        for i in range(vals.size()):
+            local.define(f.fn.params[i], vals[i])
+        cx.depth += 1
+        try:
+            for s in f.fn.body:
+                s.exec(cx, local)
+        catch ReturnSignal as r:
+            cx.depth -= 1
+            return r.value
+        cx.depth -= 1
+        return Value.nil()
+
+class Builtins:
+    static def install(env: Env):
+        for name in ["len", "str", "push", "pop", "range", "floor", "sqrt"]:
+            env.define(name, Value.native(name))
+
+    static def call(name: str, a: List[Value], line: int) -&gt; Value:
+        if name == "len" and a.size() == 1:
+            if a[0].kind == "list":
+                return Value.number(float(a[0].items.size()))
+            if a[0].kind == "str":
+                return Value.number(float(a[0].s.length()))
+        if name == "str" and a.size() == 1:
+            return Value.text(a[0].show())
+        if name == "push" and a.size() == 2 and a[0].kind == "list":
+            a[0].items.add(a[1])
+            return a[0]
+        if name == "pop" and a.size() == 1 and a[0].kind == "list" and not a[0].items.isEmpty():
+            return a[0].items.pop()
+        if name == "range" and a.size() == 1 and a[0].kind == "num":
+            v = new Value()
+            v.kind = "list"
+            v.items = new List[Value]()
+            for i in range(a[0].num.floor()):
+                v.items.add(Value.number(float(i)))
+            return v
+        if name == "floor" and a.size() == 1 and a[0].kind == "num":
+            return Value.number(float(a[0].num.floor()))
+        if name == "sqrt" and a.size() == 1 and a[0].kind == "num" and a[0].num &gt;= 0.0:
+            return Value.number(Builtins.root(a[0].num))
+        throw new PipError(line, "bad arguments to " + name + "()")
+
+    static def root(x: float) -&gt; float:          # Newton's method
+        if x == 0.0:
+            return 0.0
+        g = x
+        for i in range(60):
+            g = (g + x / g) / 2.0
+        return g
+
+# ---------- statements ----------
+abstract class Stmt:
+    line: int
+    abstract def exec(self, cx: Ctx, env: Env)
+
+class Print &lt; Stmt:
+    e: Expr
+    def init(self, line: int, e: Expr):
+        self.line = line
+        self.e = e
+    def exec(self, cx: Ctx, env: Env):
+        print(self.e.eval(cx, env).show())
+
+class Let &lt; Stmt:
+    name: str
+    e: Expr
+    def init(self, line: int, name: str, e: Expr):
+        self.line = line
+        self.name = name
+        self.e = e
+    def exec(self, cx: Ctx, env: Env):
+        env.define(self.name, self.e.eval(cx, env))
+
+class Assign &lt; Stmt:
+    name: str
+    e: Expr
+    def init(self, line: int, name: str, e: Expr):
+        self.line = line
+        self.name = name
+        self.e = e
+    def exec(self, cx: Ctx, env: Env):
+        env.assign(self.name, self.e.eval(cx, env), self.line)
+
+class SetIndex &lt; Stmt:
+    target: Index
+    e: Expr
+    def init(self, line: int, t: Index, e: Expr):
+        self.line = line
+        self.target = t
+        self.e = e
+    def exec(self, cx: Ctx, env: Env):
+        list = self.target.target.eval(cx, env)
+        if list.kind != "list":
+            throw new PipError(self.line, "can only assign into a list")
+        n = self.target.position(cx, env, list)
+        list.items[n] = self.e.eval(cx, env)
+
+class ExprStmt &lt; Stmt:
+    e: Expr
+    def init(self, line: int, e: Expr):
+        self.line = line
+        self.e = e
+    def exec(self, cx: Ctx, env: Env):
+        self.e.eval(cx, env)
+
+class Block &lt; Stmt:
+    body: List[Stmt]
+    def init(self, line: int, body: List[Stmt]):
+        self.line = line
+        self.body = body
+    def exec(self, cx: Ctx, env: Env):
+        inner = new Env(env)                 # a new scope for the block
+        for s in self.body:
+            s.exec(cx, inner)
+
+class If &lt; Stmt:
+    cond: Expr
+    then: Block
+    other: Stmt                              # a Block, another If, or null
+    def init(self, line: int, c: Expr, t: Block, o: Stmt):
+        self.line = line
+        self.cond = c
+        self.then = t
+        self.other = o
+    def exec(self, cx: Ctx, env: Env):
+        if self.cond.eval(cx, env).truthy():
+            self.then.exec(cx, env)
+        elif self.other != null:
+            self.other.exec(cx, env)
+
+class While &lt; Stmt:
+    cond: Expr
+    body: Block
+    def init(self, line: int, c: Expr, b: Block):
+        self.line = line
+        self.cond = c
+        self.body = b
+    def exec(self, cx: Ctx, env: Env):
+        while self.cond.eval(cx, env).truthy():
+            self.body.exec(cx, env)
+
+class Return &lt; Stmt:
+    e: Expr
+    def init(self, line: int, e: Expr):
+        self.line = line
+        self.e = e
+    def exec(self, cx: Ctx, env: Env):
+        v = Value.nil()
+        if self.e != null:
+            v = self.e.eval(cx, env)
+        throw new ReturnSignal(v)
+</textarea>
+<textarea class="code" data-lang="quill" data-module="parser.ql">
+bring lexer
+bring ast
+
+class Parser:
+    toks: List[Token]
+    pos: int
+    def init(self, toks: List[Token]):
+        self.toks = toks
+
+    def peek(self) -&gt; Token:
+        return self.toks[self.pos]
+    def advance(self) -&gt; Token:
+        t = self.toks[self.pos]
+        if t.kind != "eof":
+            self.pos += 1
+        return t
+    def check(self, text: str) -&gt; bool:
+        t = self.peek()
+        return (t.kind == "op" or t.kind == "kw") and t.text == text
+    def match(self, text: str) -&gt; bool:
+        if self.check(text):
+            self.advance()
+            return true
+        return false
+    def expect(self, text: str, what: str) -&gt; Token:
+        if not self.check(text):
+            self.fail("expected " + what)
+        return self.advance()
+    def fail(self, msg: str):
+        t = self.peek()
+        found = "'" + t.text + "'"
+        if t.kind == "nl":
+            found = "end of line"
+        elif t.kind == "eof":
+            found = "end of input"
+        throw new PipError(t.line, msg + ", found " + found)
+    def skipLines(self):
+        while self.peek().kind == "nl":
+            self.advance()
+
+    # ---------- statements ----------
+    def program(self) -&gt; List[Stmt]:
+        out = new List[Stmt]()
+        self.skipLines()
+        while self.peek().kind != "eof":
+            out.add(self.statement())
+            self.skipLines()
+        return out
+
+    def endStatement(self):
+        if self.peek().kind == "nl":
+            self.advance()
+        elif not self.check("}") and self.peek().kind != "eof":
+            self.fail("expected end of line")
+
+    def block(self) -&gt; Block:
+        line = self.expect("{", "'{'").line
+        body = new List[Stmt]()
+        self.skipLines()
+        while not self.check("}"):
+            if self.peek().kind == "eof":
+                self.fail("missing '}'")
+            body.add(self.statement())
+            self.skipLines()
+        self.advance()
+        return new Block(line, body)
+
+    def statement(self) -&gt; Stmt:
+        t = self.peek()
+        if self.match("let"):
+            name = self.advance()
+            if name.kind != "id":
+                throw new PipError(name.line, "expected a variable name after let")
+            self.expect("=", "'='")
+            s: Stmt = new Let(t.line, name.text, self.expression())
+            self.endStatement()
+            return s
+        if self.match("print"):
+            s: Stmt = new Print(t.line, self.expression())
+            self.endStatement()
+            return s
+        if self.match("if"):
+            return self.ifRest(t.line)
+        if self.match("while"):
+            c = self.expression()
+            return new While(t.line, c, self.block())
+        if self.check("fn") and self.toks[self.pos + 1].kind == "id":
+            self.advance()
+            name = self.advance().text
+            f = self.function(t.line, name)
+            self.endStatement()
+            return new Let(t.line, name, f)
+        if self.match("return"):
+            e: Expr = null
+            if self.peek().kind != "nl" and not self.check("}"):
+                e = self.expression()
+            s: Stmt = new Return(t.line, e)
+            self.endStatement()
+            return s
+        if self.check("{"):
+            return self.block()
+        e = self.expression()
+        if self.match("="):
+            value = self.expression()
+            self.endStatement()
+            if e instanceof Var:
+                return new Assign(t.line, (e as Var).name, value)
+            if e instanceof Index:
+                return new SetIndex(t.line, e as Index, value)
+            throw new PipError(t.line, "can't assign to " + e.show())
+        self.endStatement()
+        return new ExprStmt(t.line, e)
+
+    def ifRest(self, line: int) -&gt; Stmt:
+        c = self.expression()
+        then = self.block()
+        if self.peek().kind == "nl" and self.toks[self.pos + 1].kind == "kw" and self.toks[self.pos + 1].text == "else":
+            self.advance()
+        other: Stmt = null
+        if self.match("else"):
+            if self.match("if"):
+                other = self.ifRest(self.peek().line)
+            else:
+                other = self.block()
+        return new If(line, c, then, other)
+
+    def function(self, line: int, name: str) -&gt; FnExpr:
+        self.expect("(", "'(' after the function name")
+        params = new List[str]()
+        if not self.check(")"):
+            while true:
+                p = self.advance()
+                if p.kind != "id":
+                    throw new PipError(p.line, "expected a parameter name")
+                params.add(p.text)
+                if not self.match(","):
+                    break
+        self.expect(")", "')'")
+        return new FnExpr(line, name, params, self.block().body)
+
+    # ---------- expressions, lowest precedence first ----------
+    def expression(self) -&gt; Expr:
+        return self.orExpr()
+
+    def orExpr(self) -&gt; Expr:
+        e = self.andExpr()
+        while self.check("or"):
+            t = self.advance()
+            e = new Binary(t.line, "or", e, self.andExpr())
+        return e
+
+    def andExpr(self) -&gt; Expr:
+        e = self.equality()
+        while self.check("and"):
+            t = self.advance()
+            e = new Binary(t.line, "and", e, self.equality())
+        return e
+
+    def equality(self) -&gt; Expr:
+        e = self.comparison()
+        while self.check("==") or self.check("!="):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.comparison())
+        return e
+
+    def comparison(self) -&gt; Expr:
+        e = self.term()
+        while self.check("&lt;") or self.check("&lt;=") or self.check("&gt;") or self.check("&gt;="):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.term())
+        return e
+
+    def term(self) -&gt; Expr:
+        e = self.factor()
+        while self.check("+") or self.check("-"):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.factor())
+        return e
+
+    def factor(self) -&gt; Expr:
+        e = self.unary()
+        while self.check("*") or self.check("/") or self.check("%"):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.unary())
+        return e
+
+    def unary(self) -&gt; Expr:
+        if self.check("-") or self.check("not"):
+            t = self.advance()
+            return new Unary(t.line, t.text, self.unary())
+        return self.call()
+
+    def call(self) -&gt; Expr:
+        e = self.primary()
+        while true:
+            if self.check("("):
+                t = self.advance()
+                args = new List[Expr]()
+                if not self.check(")"):
+                    while true:
+                        args.add(self.expression())
+                        if not self.match(","):
+                            break
+                self.expect(")", "')' after arguments")
+                e = new Call(t.line, e, args)
+            elif self.check("["):
+                t = self.advance()
+                i = self.expression()
+                self.expect("]", "']'")
+                e = new Index(t.line, e, i)
+            else:
+                return e
+
+    def primary(self) -&gt; Expr:
+        t = self.peek()
+        if t.kind == "num":
+            self.advance()
+            return new Num(t.line, t.text.toFloat())
+        if t.kind == "str":
+            self.advance()
+            return new Str(t.line, t.text)
+        if t.kind == "id":
+            self.advance()
+            return new Var(t.line, t.text)
+        if self.match("true") or self.match("false") or self.match("nil"):
+            return new Lit(t.line, t.text)
+        if self.match("("):
+            e = self.expression()
+            self.expect(")", "')'")
+            return e
+        if self.match("["):
+            items = new List[Expr]()
+            if not self.check("]"):
+                while true:
+                    items.add(self.expression())
+                    if not self.match(","):
+                        break
+            self.expect("]", "']'")
+            return new ListLit(t.line, items)
+        if self.match("fn"):
+            return self.function(t.line, "anonymous")
+        self.fail("expected a value")
+        return null
+</textarea>
+<textarea class="code" data-lang="quill" data-module="pip.ql">
+bring std.console
+bring lexer
+bring ast
+bring parser
+
+class Pip:
+    static def run(src: str):
+        try:
+            prog = new Parser(new Lexer(src).tokenize()).program()
+            cx = new Ctx()
+            env = new Env(null)
+            Builtins.install(env)
+            for s in prog:
+                s.exec(cx, env)
+        catch PipError as e:
+            print("error:", e.message)
+
+    static def runInput():                # the program is the input, line by line
+        lines = new List[str]()
+        line = Console.readLine()
+        while line != null:
+            lines.add(line)
+            line = Console.readLine()
+        Pip.run("\n".join(lines))
+</textarea>
+
+<h2>Statements in action</h2>
+<p>From here on, each example's Pip program is in its <strong>Input</strong> box, and the Quill code just runs it with <code>Pip.runInput()</code>. Edit the Pip program and press Run to try your own.</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="let scores = [7, 9, 4, 10]\nlet total = 0\nlet i = 0\nwhile i &lt; len(scores) {\n    total = total + scores[i]\n    i = i + 1\n}\nprint &quot;total: &quot; + total\n\nif total &gt; 25 {\n    print &quot;great&quot;\n} else if total &gt; 15 {\n    print &quot;good&quot;\n} else {\n    print &quot;keep practising&quot;\n}">
+bring pip
+
+class Main:
+    static def main():
+        Pip.runInput()
+</textarea>
+
+<h3>Scope rules</h3>
+<textarea class="code" data-lang="quill" data-run data-stdin="let x = &quot;global&quot;\n{\n    let x = &quot;inner&quot;         # a new x that hides the outer one\n    print x\n    let y = 1\n}\nprint x                     # the outer x was never touched\n{\n    x = &quot;changed&quot;           # assignment: finds the outer x\n}\nprint x\nprint y                     # y died with its block">
+bring pip
+
+class Main:
+    static def main():
+        Pip.runInput()
+</textarea>
+<p>Each run of <code>Pip.run</code> stops at the first error and reports it with its line, here line 12, the use of <code>y</code> outside its block.</p>
+
+<div class="quiz"><p>Inside a block, what's the difference between <code>let n = 5</code> and <code>n = 5</code>?</p>
+<button>None</button><button data-correct><code>let</code> creates a new <code>n</code> in the block; plain assignment changes the nearest existing <code>n</code></button><button><code>let</code> makes a constant</button>
+<p class="why"><code>Let.exec</code> calls <code>define</code> on the current environment; <code>Assign.exec</code> calls <code>assign</code>, which walks outward.</p></div>
+
+<h2>Functions</h2>
+<p>A function definition <code>fn add(a, b) { … }</code> is really <code>let add = fn(a, b) { … }</code>: evaluating an <code>FnExpr</code> creates a function value. Calling it:</p>
+<ol>
+<li>evaluates the arguments,</li>
+<li>makes a new environment whose parent is the function's <strong>closure</strong> (the environment where it was <em>defined</em>),</li>
+<li>binds each parameter to its argument in that environment,</li>
+<li>runs the body until it finishes or hits <code>return</code>.</li>
+</ol>
+<p><code>return</code> can happen deep inside loops and ifs, so it's implemented by throwing a <code>ReturnSignal</code> carrying the value, which <code>Call.eval</code> catches. Exceptions as control flow are usually a bad idea in application code (lesson 58), but they're a neat trick inside an interpreter.</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="fn fib(n) {\n    if n &lt; 2 { return n }\n    return fib(n - 1) + fib(n - 2)\n}\nlet out = []\nlet i = 0\nwhile i &lt; 15 {\n    push(out, fib(i))\n    i = i + 1\n}\nprint out\n\nfn apply(f, xs) {              # functions are values: pass them around\n    let result = []\n    let i = 0\n    while i &lt; len(xs) {\n        push(result, f(xs[i]))\n        i = i + 1\n    }\n    return result\n}\nprint apply(fn(x) { return x * x }, [1, 2, 3, 4])">
+bring pip
+
+class Main:
+    static def main():
+        Pip.runInput()
+</textarea>
+
+<h2>Closures</h2>
+<p>Because a function remembers the environment it was <em>created</em> in, an inner function can keep using its parent's variables after the parent has returned. Each call to <code>counter()</code> makes a fresh environment with its own <code>n</code>, and the returned function holds on to it:</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="fn counter() {\n    let n = 0\n    return fn() {\n        n = n + 1\n        return n\n    }\n}\nlet a = counter()\nlet b = counter()\na()\na()\nprint &quot;a: &quot; + a()\nprint &quot;b: &quot; + b()\n\nfn adder(k) {\n    return fn(x) { return x + k }\n}\nlet add10 = adder(10)\nprint add10(5)">
+bring pip
+
+class Main:
+    static def main():
+        Pip.runInput()
+</textarea>
+
+<h3>Lexical vs dynamic scope</h3>
+<p>Pip uses <dfn>lexical scope</dfn>: a function sees the variables around where it's <em>written</em>. The alternative, <dfn>dynamic scope</dfn>, uses the variables of whoever <em>calls</em> it. Pip gets lexical scope from one line, <code>local = new Env(f.closure)</code>. Change it to <code>new Env(env)</code> (the caller's environment) and you'd have dynamic scope. Almost every modern language is lexical, because you can understand a function by reading it.</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="let who = &quot;global&quot;\nfn show() { print who }\nfn test() {\n    let who = &quot;inside test&quot;\n    show()                     # lexical scope: show sees the global who\n}\ntest()">
+bring pip
+
+class Main:
+    static def main():
+        Pip.runInput()
+</textarea>
+
+<h2>Errors in the full language</h2>
+<textarea class="code" data-lang="quill" data-run>
+bring pip
+
+class Main:
+    static def main():
+        Pip.run("fn f(a, b) { return a + b }\nprint f(1)")
+        Pip.run("fn loop(n) { return loop(n + 1) }\nloop(0)")
+        Pip.run("let x = 1\nx(2)")
+        Pip.run("count = 1")
+        Pip.run("if true {\n  print 1\n")
+        Pip.run("3 = 4")
+</textarea>
+<p>The recursion limit (150 nested calls) keeps a runaway Pip program from overflowing the Quill program's own stack. Our tree-walker uses several Quill stack frames per Pip call, so the host language's stack depth limits the guest language's.</p>
+
+<div class="callout warn"><span class="label">Closures leak under reference counting</span><p>Look at <code>fn counter() { … }</code> at the top level. The function value is stored in the global environment, and the function value's <code>closure</code> field points back at that same environment: a cycle. Quill frees objects by reference counting (lesson 24), so neither is ever freed. Run a Pip program with <code>quill run --check</code> and it reports objects alive at exit. Making <code>closure</code> <code>weak</code> wouldn't work: <code>counter()</code>'s environment is kept alive <em>only</em> by the returned function, so it would be freed too early. That's why real dynamic languages use a <dfn>tracing garbage collector</dfn>, which finds unreachable cycles. For a short-lived interpreter, the leak is harmless.</p></div>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Making the call environment's parent the <em>caller's</em> environment (accidental dynamic scope).</li>
+<li>Forgetting a new environment per block, so <code>let</code> inside a loop leaks out.</li>
+<li>Catching <code>ReturnSignal</code> in the wrong place, so a <code>return</code> escapes from an inner block but not the function.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write a Pip program that prints the primes below 50 using a <code>while</code> loop and a function <code>isPrime(n)</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run data-stdin="fn isPrime(n) {\n    if n &lt; 2 { return false }\n    let d = 2\n    while d * d &lt;= n {\n        if n % d == 0 { return false }\n        d = d + 1\n    }\n    return true\n}\nlet found = []\nlet n = 2\nwhile n &lt; 50 {\n    if isPrime(n) { push(found, n) }\n    n = n + 1\n}\nprint found">
+bring pip
+
+class Main:
+    static def main():
+        Pip.runInput()
+</textarea></details></li>
+<li><p>Add <code>break</code> to <code>while</code> loops. (Hint: another signal exception, caught by <code>While.exec</code>.)</p></li>
+<li><p>Add a <code>for x in list { … }</code> statement: parse it, then execute it by binding <code>x</code> to each element in a fresh environment per iteration.</p></li>
+<li><p>Make the recursion limit configurable, and print the depth reached when the limit is hit.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>How does a name lookup find the right variable?</summary><p>It searches the current environment, then each parent in turn, until it finds the name.</p></details>
+<details><summary>What is a closure?</summary><p>A function value together with the environment it was created in, which it keeps alive and can still use.</p></details>
+<details><summary>How is <code>return</code> implemented?</summary><p>By throwing a signal carrying the value, caught by the function call.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Statements execute; expressions evaluate.</li>
+<li>Environments chain outward; <code>let</code> defines, assignment updates.</li>
+<li>Calls make a new environment whose parent is the closure: lexical scope.</li>
+<li>Closures need cycles, which reference counting can't free.</li>
+<li>Next: a faster design, compiling to bytecode for a virtual machine.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

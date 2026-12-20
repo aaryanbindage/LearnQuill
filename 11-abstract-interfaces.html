@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Abstract classes and interfaces</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="11-abstract-interfaces">
+<main><article>
+<h1>Abstract classes and interfaces</h1>
+<p class="lede">In the last lessons, the <code>Animal</code> class had a <code>speak</code> method returning <code>"..."</code>: a placeholder that only existed so subclasses could override it. Quill has two tools for saying “every subclass must provide this” properly: abstract classes and interfaces.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Declare abstract classes and abstract methods.</li>
+<li>Define interfaces, and have a class implement several of them.</li>
+<li>Use an interface as a type.</li>
+<li>Write default methods in interfaces.</li>
+<li>Choose between a superclass, an abstract class and an interface.</li>
+</ul><p class="time">About 45 minutes.</p></section>
+
+<h2>Abstract classes</h2>
+<p>An <code>abstract class</code> is a class that can't be created with <code>new</code>. It exists to be extended. It can contain <code>abstract def</code> methods: methods with a signature but no body (and no colon). Every non-abstract subclass <em>must</em> implement them:</p>
+<textarea class="code" data-lang="quill" data-run>
+abstract class Shape:
+    name: str
+
+    abstract def area(self) -> float
+
+    def describe(self) -> str:
+        return self.name + ": area " + str(self.area())
+
+class Circle < Shape:
+    r: float
+    def init(self, r: float):
+        self.name = "circle"
+        self.r = r
+    def area(self) -> float:
+        return 3.14159 * self.r * self.r
+
+class Rect < Shape:
+    w: float
+    h: float
+    def init(self, w: float, h: float):
+        self.name = "rectangle"
+        self.w = w
+        self.h = h
+    def area(self) -> float:
+        return self.w * self.h
+
+class Main:
+    static def main():
+        shapes: List[Shape] = [new Circle(1), new Rect(2, 5)]
+        for s in shapes:
+            print(s.describe())
+</textarea>
+<p>(<code>List[Shape]</code> is a list of shapes, and <code>for s in shapes</code> visits each one. Lists get a full lesson soon.)</p>
+<p><code>Shape</code> provides the shared parts (a <code>name</code> field, a <code>describe</code> method) and leaves <code>area</code> for each shape to define. The compiler enforces both halves of the deal:</p>
+<textarea class="code" data-lang="quill" data-run data-expect="error">
+abstract class Shape:
+    abstract def area(self) -> float
+
+class Triangle < Shape:
+    base: float     # forgot to write area()
+
+class Main:
+    static def main():
+        t = new Triangle()
+</textarea>
+<textarea class="code" data-lang="quill" data-run data-expect="error">
+abstract class Shape:
+    abstract def area(self) -> float
+
+class Main:
+    static def main():
+        s = new Shape()    # can't make a plain "shape"
+</textarea>
+
+<h2>Interfaces</h2>
+<p>An <dfn>interface</dfn> is a pure list of methods a class promises to provide. It has no fields and no constructor. It describes what something can <em>do</em>, not what it <em>is</em>:</p>
+<textarea class="code" data-lang="quill" data-run>
+interface Drawable:
+    def draw(self) -> str
+
+class Star < Drawable:
+    def draw(self) -> str:
+        return "*"
+
+class Tree < Drawable:
+    height: int
+    def init(self, height: int):
+        self.height = height
+    def draw(self) -> str:
+        return "^".repeat(self.height)
+
+class Main:
+    static def render(d: Drawable):
+        print("[" + d.draw() + "]")
+
+    static def main():
+        Main.render(new Star())
+        Main.render(new Tree(3))
+</textarea>
+<p>A class lists the interfaces it implements after <code>&lt;</code>, just like a superclass. The interface name is a type, so <code>render</code> accepts anything <code>Drawable</code>: stars, trees, and anything else that promises <code>draw</code>. Through a <code>Drawable</code> variable you can only call the interface's methods.</p>
+
+<h3>Many interfaces at once</h3>
+<p>A class can have only one superclass, but any number of interfaces. List them all after <code>&lt;</code>, separated by commas:</p>
+<textarea class="code" data-lang="quill" data-run>
+interface Named:
+    def name(self) -> str
+
+interface Priced:
+    def price(self) -> int
+
+class Animal:
+    legs: int
+
+class Parrot < Animal, Named, Priced:
+    def init(self):
+        self.legs = 2
+    def name(self) -> str:
+        return "parrot"
+    def price(self) -> int:
+        return 120
+
+class Main:
+    static def label(n: Named, p: Priced) -> str:
+        return n.name() + " costs " + str(p.price())
+
+    static def main():
+        bird = new Parrot()
+        print(Main.label(bird, bird), "and has", bird.legs, "legs")
+</textarea>
+<p>Interfaces can extend other interfaces too: <code>interface Greeter &lt; Named:</code> means anything that's a <code>Greeter</code> must also provide <code>name</code>.</p>
+
+<h3>Default methods</h3>
+<p>An interface method can have a body. That's a <dfn>default method</dfn>: classes that don't define it get the default, and it can call the interface's other methods through <code>self</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+interface Greeter:
+    def name(self) -> str
+    def greet(self) -> str:
+        return "Hello, I'm " + self.name()
+
+class Robot < Greeter:
+    def name(self) -> str:
+        return "R2"
+
+class Pirate < Greeter:
+    def name(self) -> str:
+        return "Anne"
+    def greet(self) -> str:
+        return "Ahoy! " + self.name() + " here."
+
+class Main:
+    static def main():
+        print(new Robot().greet())
+        print(new Pirate().greet())
+</textarea>
+
+<div class="quiz"><p>Which of these can an interface contain?</p>
+<button>Fields</button><button>A constructor (init)</button><button data-correct>Methods, with or without a body</button>
+<p class="why">Interfaces hold only public instance methods: required ones (no body) and defaults (with a body). No fields, no <code>init</code>.</p></div>
+
+<h2>Which should I use?</h2>
+<table>
+<tr><th>Tool</th><th>Use it when…</th></tr>
+<tr><td>Ordinary superclass</td><td>The parent is a complete, useful class on its own, and subclasses are special versions of it.</td></tr>
+<tr><td>Abstract class</td><td>Subclasses share fields and code, but the parent is incomplete without them (like <code>Shape</code> without <code>area</code>).</td></tr>
+<tr><td>Interface</td><td>You want to describe an ability that unrelated classes can share (<code>Drawable</code>, <code>Named</code>), or a class needs several such roles.</td></tr>
+</table>
+<p>Signatures always have to match exactly, and a method that implements an interface must be public.</p>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Make an abstract class <code>Employee</code> with a <code>name</code> field and an abstract <code>monthlyPay() -&gt; int</code>. Create <code>Salaried</code> (fixed salary / 12) and <code>Hourly</code> (hours × rate) subclasses. Print each one's pay through an <code>Employee</code> variable.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+abstract class Employee:
+    name: str
+    abstract def monthlyPay(self) -> int
+
+class Salaried < Employee:
+    salary: int
+    def init(self, name: str, salary: int):
+        self.name = name
+        self.salary = salary
+    def monthlyPay(self) -> int:
+        return self.salary / 12
+
+class Hourly < Employee:
+    hours: int
+    rate: int
+    def init(self, name: str, hours: int, rate: int):
+        self.name = name
+        self.hours = hours
+        self.rate = rate
+    def monthlyPay(self) -> int:
+        return self.hours * self.rate
+
+class Main:
+    static def main():
+        e: Employee = new Salaried("Ada", 48000)
+        print(e.name, e.monthlyPay())
+        e = new Hourly("Bo", 80, 15)
+        print(e.name, e.monthlyPay())
+</textarea></details></li>
+<li><p>Define an interface <code>Describable</code> with <code>describe() -&gt; str</code> and a default method <code>shout() -&gt; str</code> that returns the description in upper case with <code>!</code> on the end. Implement it in a <code>Book</code> class.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+interface Describable:
+    def describe(self) -> str
+    def shout(self) -> str:
+        return self.describe().upper() + "!"
+
+class Book < Describable:
+    title: str
+    def init(self, title: str):
+        self.title = title
+    def describe(self) -> str:
+        return "a book called " + self.title
+
+class Main:
+    static def main():
+        b = new Book("Dune")
+        print(b.describe())
+        print(b.shout())
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Can you write <code>new</code> on an abstract class?</summary><p>No. You create its concrete subclasses instead.</p></details>
+<details><summary>How many interfaces can a class implement?</summary><p>Any number, plus at most one superclass, all listed after <code>&lt;</code>.</p></details>
+<details><summary>What happens if a concrete class forgets an abstract method?</summary><p>A compile error naming the missing method.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>abstract class</code> can't be instantiated; <code>abstract def</code> methods must be implemented by concrete subclasses.</li>
+<li>An <code>interface</code> lists methods a class promises; a class can implement many.</li>
+<li>Interface names are types; default methods supply shared behaviour.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

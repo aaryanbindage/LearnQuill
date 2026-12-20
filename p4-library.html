@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project: a library system</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="p4-library">
+<main><article>
+<h1>Project: a library system</h1>
+<p class="lede">You'll build the software for a small lending library: a catalogue of books and DVDs, members with borrowing limits, loans with due dates and fines, search, reports, and a command-line interface. It's split into modules like a real project, and it ends with a leak test, so it uses nearly everything from the course so far.</p>
+
+<section class="goals"><h2>In this project you will</h2><ul>
+<li>Design a class hierarchy with an abstract base class and an interface.</li>
+<li>Split a program into modules with clear responsibilities.</li>
+<li>Enforce business rules with exceptions.</li>
+<li>Index data with maps for fast lookup, and sort for reports.</li>
+<li>Use <code>weak</code> to avoid cycles, and prove there are no leaks.</li>
+</ul><p class="time">About 2 hours.</p></section>
+
+<h2>The design</h2>
+<pre>  Item (abstract)            Member
+   ├── Book                   loans: List[Loan]
+   └── Dvd                        │
+         ▲                        ▼
+         └──── Loan ──────── member: weak Member
+               item, due day
+
+  Library: catalogue (Map id → Item), members (Map id → Member), today's date</pre>
+<p>A member owns their loans; a loan points back at its member. That's a cycle, so the back-pointer is <code>weak</code>. Dates are kept simple: a day number, starting at day 1.</p>
+
+<h2>Step 1: the catalogue module</h2>
+<p>Items share an id, a title and a year, but differ in how long they can be borrowed and how they describe themselves. That's what an abstract class is for. A <code>Searchable</code> interface says what search needs, so search will work for anything that implements it.</p>
+<textarea class="code" data-lang="quill" data-module="catalogue.ql">
+interface Searchable:
+    def keywords(self) -> str
+
+abstract class Item < Searchable:
+    id: str
+    title: str
+    year: int
+
+    def init(self, id: str, title: str, year: int):
+        self.id = id
+        self.title = title
+        self.year = year
+
+    abstract def loanDays(self) -> int
+    abstract def kind(self) -> str
+
+    def keywords(self) -> str:
+        return (self.title + " " + str(self.year)).lower()
+
+    def compareTo(self, other: Item) -> int:
+        if self.title < other.title:
+            return -1
+        if self.title > other.title:
+            return 1
+        return 0
+
+    def toString(self) -> str:
+        return self.id + "  " + self.kind().padRight(5, " ") + " " + self.title + " (" + str(self.year) + ")"
+
+class Book < Item:
+    author: str
+    def init(self, id: str, title: str, year: int, author: str):
+        super.init(id, title, year)
+        self.author = author
+    def loanDays(self) -> int:
+        return 21
+    def kind(self) -> str:
+        return "book"
+    def keywords(self) -> str:
+        return super.keywords() + " " + self.author.lower()
+
+class Dvd < Item:
+    minutes: int
+    def init(self, id: str, title: str, year: int, minutes: int):
+        super.init(id, title, year)
+        self.minutes = minutes
+    def loanDays(self) -> int:
+        return 7
+    def kind(self) -> str:
+        return "dvd"
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring catalogue
+
+class Main:
+    static def main():
+        items: List[Item] = [
+            new Book("B1", "The Hobbit", 1937, "J. R. R. Tolkien"),
+            new Dvd("D1", "Spirited Away", 2001, 125),
+            new Book("B2", "Dune", 1965, "Frank Herbert"),
+        ]
+        items.sort()
+        for it in items:
+            print(it, "- loan", it.loanDays(), "days")
+        print(items[1].keywords())
+</textarea>
+<p>Sorting works because <code>Item</code> defines <code>compareTo</code>, and subclasses inherit it.</p>
+
+<h2>Step 2: members and loans</h2>
+<p>Rule violations (borrowing too many, borrowing something already out) are <code>LibraryError</code>s. The member's limit and fine rate live in the member classes, so a new type of member never needs changes elsewhere.</p>
+<textarea class="code" data-lang="quill" data-module="people.ql">
+bring catalogue
+
+class LibraryError < Error:
+    def init(self, message: str):
+        super.init(message)
+
+class Loan:
+    item: Item
+    member: weak Member
+    due: int
+    def init(self, item: Item, member: Member, due: int):
+        self.item = item
+        self.member = member
+        self.due = due
+
+    def overdueDays(self, today: int) -> int:
+        return (today - self.due).max(0)
+
+class Member:
+    id: str
+    name: str
+    loans: List[Loan]
+    fines: int                       # in cents
+    def init(self, id: str, name: str):
+        self.id = id
+        self.name = name
+        self.loans = new List[Loan]()
+
+    def limit(self) -> int:
+        return 3
+    def finePerDay(self) -> int:
+        return 25
+
+    def toString(self) -> str:
+        return self.name + " (" + self.id + "), " + str(self.loans.size()) + " on loan"
+
+class Student < Member:
+    def limit(self) -> int:
+        return 5
+    def finePerDay(self) -> int:
+        return 10
+</textarea>
+
+<h2>Step 3: the library</h2>
+<p>The <code>Library</code> class holds everything and is the only place rules are enforced. Lookups use maps keyed by id, so finding an item is instant however big the catalogue grows. A second map, from item id to its current loan, answers “is this out?” just as quickly.</p>
+<textarea class="code" data-lang="quill" data-module="library.ql">
+bring catalogue
+bring people
+
+class Library:
+    items: Map[str, Item]
+    members: Map[str, Member]
+    out: Map[str, Loan]
+    today: int
+
+    def init(self):
+        self.items = new Map[str, Item]()
+        self.members = new Map[str, Member]()
+        self.out = new Map[str, Loan]()
+        self.today = 1
+
+    def add(self, it: Item):
+        if self.items.has(it.id):
+            throw new LibraryError("duplicate item id " + it.id)
+        self.items[it.id] = it
+
+    def join(self, m: Member):
+        self.members[m.id] = m
+
+    def item(self, id: str) -> Item:
+        if not self.items.has(id):
+            throw new LibraryError("no item " + id)
+        return self.items[id]
+
+    def member(self, id: str) -> Member:
+        if not self.members.has(id):
+            throw new LibraryError("no member " + id)
+        return self.members[id]
+
+    def lend(self, itemId: str, memberId: str) -> Loan:
+        it = self.item(itemId)
+        m = self.member(memberId)
+        if self.out.has(itemId):
+            throw new LibraryError(it.title + " is already on loan")
+        if m.loans.size() >= m.limit():
+            throw new LibraryError(m.name + " has reached their limit of " + str(m.limit()))
+        if m.fines > 500:
+            throw new LibraryError(m.name + " owes too much in fines")
+        loan = new Loan(it, m, self.today + it.loanDays())
+        m.loans.add(loan)
+        self.out[itemId] = loan
+        return loan
+
+    def giveBack(self, itemId: str) -> int:
+        if not self.out.has(itemId):
+            throw new LibraryError(itemId + " is not on loan")
+        loan = self.out[itemId]
+        self.out.remove(itemId)
+        m = loan.member
+        fine = 0
+        if m != null:
+            fine = loan.overdueDays(self.today) * m.finePerDay()
+            m.fines += fine
+            m.loans.removeAt(m.loans.indexOf(loan))
+        return fine
+
+    def advance(self, days: int):
+        self.today += days
+
+    def search(self, query: str) -> List[Item]:
+        found = new List[Item]()
+        q = query.lower()
+        for id, it in self.items:
+            if it.keywords().contains(q):
+                found.add(it)
+        found.sort()
+        return found
+
+    def overdue(self) -> List[Loan]:
+        late = new List[Loan]()
+        ids = self.out.keys()
+        ids.sort()                       # map order is unspecified; reports should be stable
+        for id in ids:
+            loan = self.out[id]
+            if loan.overdueDays(self.today) > 0:
+                late.add(loan)
+        return late
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring catalogue
+bring people
+bring library
+
+class Main:
+    static def main():
+        lib = new Library()
+        lib.add(new Book("B1", "The Hobbit", 1937, "J. R. R. Tolkien"))
+        lib.add(new Book("B2", "Dune", 1965, "Frank Herbert"))
+        lib.add(new Dvd("D1", "Spirited Away", 2001, 125))
+        lib.join(new Member("M1", "Ada"))
+        lib.join(new Student("S1", "Bo"))
+
+        lib.lend("B1", "M1")
+        lib.lend("D1", "S1")
+        try:
+            lib.lend("B1", "S1")
+        catch LibraryError as e:
+            print("refused:", e.message)
+
+        lib.advance(10)
+        for loan in lib.overdue():
+            print("overdue:", loan.item.title, loan.overdueDays(lib.today), "days")
+        print("fine for D1:", lib.giveBack("D1"), "cents")
+        print(lib.member("S1"))
+        for it in lib.search("tolkien"):
+            print("found:", it)
+</textarea>
+
+<h2>Step 4: the command line, and a leak test</h2>
+<p>Finally, a command interpreter on top, as in project 3. Every command catches <code>LibraryError</code> and reports it, so a mistake never crashes the program. At the very end we drop the library and check that every object was freed. If <code>Loan.member</code> weren't weak, this would report a leak.</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="list\nlend B1 M1\nlend B2 M1\nlend B3 M1\nlend B4 M1\nmember M1\nwait 30\noverdue\nreturn B1\nmember M1\nsearch dune\nquit">
+bring std.console
+bring catalogue
+bring people
+bring library
+
+class App:
+    lib: Library
+
+    def init(self):
+        self.lib = new Library()
+        self.lib.add(new Book("B1", "The Hobbit", 1937, "J. R. R. Tolkien"))
+        self.lib.add(new Book("B2", "Dune", 1965, "Frank Herbert"))
+        self.lib.add(new Book("B3", "Neuromancer", 1984, "William Gibson"))
+        self.lib.add(new Book("B4", "Kindred", 1979, "Octavia E. Butler"))
+        self.lib.add(new Dvd("D1", "Spirited Away", 2001, 125))
+        self.lib.join(new Member("M1", "Ada"))
+        self.lib.join(new Student("S1", "Bo"))
+
+    static def money(cents: int) -> str:
+        return "$" + str(cents / 100) + "." + str(cents % 100).padLeft(2, "0")
+
+    def run(self, words: List[str]) -> bool:
+        cmd = words[0]
+        if cmd == "quit":
+            return false
+        elif cmd == "list":
+            all = self.lib.items.values()
+            all.sort()
+            for it in all:
+                status = ""
+                if self.lib.out.has(it.id):
+                    status = "  [out]"
+                print(" ", str(it) + status)
+        elif cmd == "lend" and words.size() == 3:
+            loan = self.lib.lend(words[1], words[2])
+            print("  due on day", loan.due)
+        elif cmd == "return" and words.size() == 2:
+            fine = self.lib.giveBack(words[1])
+            print("  returned; fine", App.money(fine))
+        elif cmd == "member" and words.size() == 2:
+            m = self.lib.member(words[1])
+            print(" ", m, "- fines", App.money(m.fines))
+            for loan in m.loans:
+                print("    ", loan.item.title, "due day", loan.due)
+        elif cmd == "wait" and words.size() == 2:
+            self.lib.advance(words[1].toInt())
+            print("  today is day", self.lib.today)
+        elif cmd == "overdue":
+            for loan in self.lib.overdue():
+                who = loan.member
+                print(" ", loan.item.title, "-", who.name, "-", loan.overdueDays(self.lib.today), "days late")
+        elif cmd == "search" and words.size() >= 2:
+            for it in self.lib.search(words[1]):
+                print(" ", it)
+        else:
+            print("  commands: list, lend ITEM MEMBER, return ITEM, member ID, wait DAYS, overdue, search WORD, quit")
+        return true
+
+class Main:
+    static def main():
+        base = heap_live()
+        app = new App()
+        going = true
+        while going:
+            line = Console.ask("> ")
+            if line == null:
+                break
+            print(line)
+            try:
+                going = app.run(line.trim().split(" "))
+            catch LibraryError as e:
+                print("  sorry:", e.message)
+        app = null
+        print("objects left after shutdown:", heap_live() - base)
+</textarea>
+
+<h2>How it fits together</h2>
+<ul>
+<li><strong>catalogue.ql</strong> knows about items and nothing else. <strong>people.ql</strong> knows about members and loans. <strong>library.ql</strong> enforces the rules. The command line only translates text into calls. Each layer depends only on the ones below it.</li>
+<li><strong>Polymorphism</strong> replaces <code>if</code> chains: loan length and fine rates come from overridden methods.</li>
+<li><strong>Maps</strong> give instant lookup by id; a second map (<code>out</code>) is an <dfn>index</dfn> that answers a common question without searching.</li>
+<li><strong>Exceptions</strong> carry rule violations to one place that reports them.</li>
+<li><strong>weak</strong> breaks the member ↔ loan cycle, and the final check proves it.</li>
+</ul>
+
+<section class="exercises"><h2>Extensions</h2><ol>
+<li><p>Add <code>Magazine</code> items that can't be borrowed at all (make <code>lend</code> refuse them; hint: <code>loanDays()</code> returning 0).</p></li>
+<li><p>Add reservations: <code>reserve ITEM MEMBER</code> puts a member in a queue for an item that's out, and only they can borrow it when it comes back.</p></li>
+<li><p>Add <code>pay MEMBER CENTS</code> to reduce a member's fines.</p></li>
+<li><p>Add a <code>report</code> command: the five most borrowed items ever (keep a count in a map), using <code>sortDesc</code> on a list of counts or a <code>compareTo</code>.</p></li>
+<li><p>Install Quill and turn this into a real project with <code>quill new library</code>, one module per file in <code>src/</code>, and run it with <code>--check</code>.</p></li>
+</ol>
+<details><summary>Show an answer for extension 3</summary>
+<textarea class="code" data-lang="quill">
+        elif cmd == "pay" and words.size() == 3:
+            m = self.lib.member(words[1])
+            amount = words[2].toInt().clamp(0, m.fines)
+            m.fines -= amount
+            print("  paid", App.money(amount), "- still owes", App.money(m.fines))
+</textarea></details>
+</section>
+
+<section class="recap"><h2>What you practised</h2><ul>
+<li>Abstract classes, interfaces, overriding and <code>super</code> in one design.</li>
+<li>Modules with one responsibility each.</li>
+<li>Maps as primary storage and as indexes.</li>
+<li>Rules enforced in one place and reported with a custom exception.</li>
+<li>Ownership and <code>weak</code> back-pointers, verified with <code>heap_live()</code>.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

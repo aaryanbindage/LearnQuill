@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linked lists</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="37-linked-lists">
+<main><article>
+<h1>Linked lists</h1>
+<p class="lede">Quill's <code>List</code> stores items side by side in one block of memory. A <dfn>linked list</dfn> takes the opposite approach: each item lives in its own little object, a node, which points to the next one. That makes some operations wonderfully cheap and others slow, and building one is the best way to get really comfortable with references.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Build a generic singly linked list with nodes and references.</li>
+<li>Add and remove at the front in O(1), and walk the list.</li>
+<li>Reverse a list in place, and find its middle with two pointers.</li>
+<li>Build a doubly linked list with <code>weak</code> back-pointers.</li>
+<li>Compare linked lists with array-based lists.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>Nodes</h2>
+<p>A node holds a value and a reference to the next node. The last node's <code>next</code> is <code>null</code>. The list itself only needs to remember the first node, the <dfn>head</dfn>.</p>
+<pre>  head
+   │
+   ▼
+ ┌───┬───┐   ┌───┬───┐   ┌───┬──────┐
+ │ 3 │ ●─┼──▶│ 7 │ ●─┼──▶│ 9 │ null │
+ └───┴───┘   └───┴───┘   └───┴──────┘</pre>
+<textarea class="code" data-lang="quill" data-run>
+class Node[T]:
+    value: T
+    next: Node[T]
+    def init(self, value: T, next: Node[T]):
+        self.value = value
+        self.next = next
+
+class Main:
+    static def main():
+        head = new Node[int](3, new Node[int](7, new Node[int](9, null)))
+        cur = head
+        while cur != null:
+            print(cur.value)
+            cur = cur.next
+</textarea>
+<p>That <code>while cur != null: …; cur = cur.next</code> loop is the heart of every linked-list algorithm. Learn it by heart.</p>
+
+<h2>A LinkedList class</h2>
+<p>Let's wrap the nodes in a class with a proper interface. Adding at the front is O(1): make a new node pointing at the old head, and make it the new head. No shifting, whatever the size. We also keep a <code>tail</code> reference so adding at the end is O(1) too.</p>
+<textarea class="code" data-lang="quill" data-module="linked.ql">
+class Node[T]:
+    value: T
+    next: Node[T]
+    def init(self, value: T, next: Node[T]):
+        self.value = value
+        self.next = next
+
+class LinkedList[T]:
+    head: Node[T]
+    tail: Node[T]
+    count: int
+
+    def addFirst(self, v: T):
+        self.head = new Node[T](v, self.head)
+        if self.tail == null:
+            self.tail = self.head
+        self.count += 1
+
+    def addLast(self, v: T):
+        n = new Node[T](v, null)
+        if self.tail == null:
+            self.head = n
+        else:
+            self.tail.next = n
+        self.tail = n
+        self.count += 1
+
+    def removeFirst(self) -> T:
+        if self.head == null:
+            throw new Error("empty list")
+        v = self.head.value
+        self.head = self.head.next
+        if self.head == null:
+            self.tail = null
+        self.count -= 1
+        return v
+
+    def size(self) -> int:
+        return self.count
+
+    def get(self, i: int) -> T:              # O(n): we have to walk there
+        if i < 0 or i >= self.count:
+            throw new Error("index " + str(i) + " out of range")
+        cur = self.head
+        for k in range(i):
+            cur = cur.next
+        return cur.value
+
+    def toString(self) -> str:
+        parts = new List[str]()
+        cur = self.head
+        while cur != null:
+            parts.add(str(cur.value))
+            cur = cur.next
+        return "[" + " -> ".join(parts) + "]"
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring linked
+
+class Main:
+    static def main():
+        xs = new LinkedList[int]()
+        xs.addLast(2)
+        xs.addLast(3)
+        xs.addFirst(1)
+        print(xs, "size", xs.size())
+        print("removed", xs.removeFirst(), "->", xs)
+        for v in xs:                          # works: LinkedList has size() and get()
+            print("item", v)
+        names = new LinkedList[str]()
+        names.addLast("ada")
+        names.addLast("bo")
+        print(names)
+</textarea>
+<p>Because <code>LinkedList</code> has <code>size()</code> and <code>get(i)</code>, the <code>for</code> loop works on it. But careful: each <code>get</code> walks from the head, so that loop is O(n²). It's fine for three items, terrible for a million. We'll fix that properly in lesson 56 with iterators.</p>
+
+<h2>Reversing in place</h2>
+<p>A classic interview question: reverse a linked list without making new nodes. Walk the list, flipping each <code>next</code> to point backwards. You need three references: the previous node, the current one, and the next one (saved before you overwrite it).</p>
+<textarea class="code" data-lang="quill" data-run>
+bring linked
+
+class Algo:
+    static def reverse(xs: LinkedList[int]):
+        prev: Node[int] = null
+        cur = xs.head
+        xs.tail = xs.head
+        while cur != null:
+            nxt = cur.next        # remember the rest of the list
+            cur.next = prev       # flip this link
+            prev = cur            # step forward
+            cur = nxt
+        xs.head = prev
+
+class Main:
+    static def main():
+        xs = new LinkedList[int]()
+        for i in range(1, 6):
+            xs.addLast(i)
+        print(xs)
+        Algo.reverse(xs)
+        print(xs)
+        xs.addLast(0)                   # tail was updated correctly
+        print(xs)
+</textarea>
+<p>Draw it on paper with three boxes if it doesn't click straight away. Pointer manipulation is much easier to reason about with a diagram.</p>
+
+<h2>Two pointers: finding the middle</h2>
+<p>Move one reference one step at a time and another two steps at a time. When the fast one reaches the end, the slow one is in the middle. One pass, no counting first:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring linked
+
+class Main:
+    static def middle(xs: LinkedList[str]) -> str:
+        slow = xs.head
+        fast = xs.head
+        while fast != null and fast.next != null:
+            slow = slow.next
+            fast = fast.next.next
+        return slow.value
+
+    static def main():
+        xs = new LinkedList[str]()
+        for s in ["a", "b", "c", "d", "e"]:
+            xs.addLast(s)
+        print(Main.middle(xs))
+        xs.addLast("f")
+        print(Main.middle(xs))
+</textarea>
+<p>The same trick detects a cycle in a linked list: if fast ever catches up with slow, the list loops back on itself (<dfn>Floyd's algorithm</dfn>).</p>
+
+<div class="quiz"><p>What's the cost of <code>addFirst</code> on a linked list versus <code>insert(0, x)</code> on a <code>List</code> of n items?</p>
+<button>Both O(1)</button><button data-correct>O(1) versus O(n)</button><button>O(n) versus O(1)</button>
+<p class="why">The linked list just makes a node and repoints the head. The array list must shift every element along by one.</p></div>
+
+<h2>Doubly linked lists</h2>
+<p>Give each node a <code>prev</code> pointer too, and you can walk backwards and remove a node in O(1) when you already have it. Since each pair of neighbours points at each other, one direction must be <code>weak</code> or the list leaks (lesson 25).</p>
+<textarea class="code" data-lang="quill" data-run>
+class DNode:
+    value: str
+    next: DNode
+    prev: weak DNode
+    def init(self, v: str):
+        self.value = v
+
+class DList:
+    head: DNode
+    tail: weak DNode
+
+    def push(self, v: str) -> DNode:
+        n = new DNode(v)
+        t = self.tail
+        if t == null:
+            self.head = n
+        else:
+            t.next = n
+            n.prev = t
+        self.tail = n
+        return n
+
+    def unlink(self, n: DNode):          # O(1): no searching
+        p = n.prev
+        if p == null:
+            self.head = n.next
+        else:
+            p.next = n.next
+        if n.next == null:
+            self.tail = p
+        else:
+            n.next.prev = p
+
+    def show(self) -> str:
+        s = ""
+        cur = self.head
+        while cur != null:
+            s += cur.value + " "
+            cur = cur.next
+        return s
+
+class Main:
+    static def main():
+        base = heap_live()
+        d = new DList()
+        d.push("a")
+        b = d.push("b")
+        d.push("c")
+        d.unlink(b)
+        print(d.show())
+        b = null
+        d = null
+        print("leaked:", heap_live() - base)
+</textarea>
+<p>Doubly linked lists are behind “recently used” caches: when an item is used, unlink it and push it to the end, both in O(1).</p>
+
+<h2>Linked list or List?</h2>
+<table>
+<tr><th>Operation</th><th>Linked list</th><th><code>List</code> (array)</th></tr>
+<tr><td>add or remove at the front</td><td>O(1)</td><td>O(n)</td></tr>
+<tr><td>add at the end</td><td>O(1) with a tail</td><td>O(1) amortised</td></tr>
+<tr><td>get item i</td><td>O(n)</td><td>O(1)</td></tr>
+<tr><td>remove a node you already hold</td><td>O(1) (doubly linked)</td><td>O(n)</td></tr>
+<tr><td>memory per item</td><td>a whole object (header + pointers)</td><td>one slot</td></tr>
+</table>
+<p>In practice, the array-based <code>List</code> wins most of the time: it uses less memory, and the processor loves data that sits together in memory. Reach for a linked list when you need cheap insertion and removal in the middle or at the front, and don't need indexing.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Losing the rest of the list by overwriting <code>next</code> before saving it.</li>
+<li>Forgetting to update <code>tail</code> (or <code>head</code>) when the list becomes empty or a single node.</li>
+<li>Strong pointers in both directions in a doubly linked list: a leak.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add <code>contains(v: T) -&gt; bool</code> and <code>removeValue(v: T) -&gt; bool</code> (remove the first node with that value) to a linked list of ints.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring linked
+
+class Ops:
+    static def contains(xs: LinkedList[int], v: int) -> bool:
+        cur = xs.head
+        while cur != null:
+            if cur.value == v:
+                return true
+            cur = cur.next
+        return false
+
+    static def removeValue(xs: LinkedList[int], v: int) -> bool:
+        prev: Node[int] = null
+        cur = xs.head
+        while cur != null:
+            if cur.value == v:
+                if prev == null:
+                    xs.head = cur.next
+                else:
+                    prev.next = cur.next
+                if xs.tail == cur:
+                    xs.tail = prev
+                xs.count -= 1
+                return true
+            prev = cur
+            cur = cur.next
+        return false
+
+class Main:
+    static def main():
+        xs = new LinkedList[int]()
+        for i in [4, 8, 15, 16]:
+            xs.addLast(i)
+        print(Ops.contains(xs, 15), Ops.removeValue(xs, 15), Ops.contains(xs, 15), xs)
+        Ops.removeValue(xs, 16)
+        xs.addLast(23)
+        print(xs)
+</textarea></details></li>
+<li><p>Merge two sorted linked lists of ints into one sorted list, reusing the nodes.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring linked
+
+class Main:
+    static def merge(a: Node[int], b: Node[int]) -> Node[int]:
+        dummy = new Node[int](0, null)
+        t = dummy
+        while a != null and b != null:
+            if a.value <= b.value:
+                t.next = a
+                a = a.next
+            else:
+                t.next = b
+                b = b.next
+            t = t.next
+        if a != null:
+            t.next = a
+        else:
+            t.next = b
+        return dummy.next
+
+    static def main():
+        a = new Node[int](1, new Node[int](4, new Node[int](9, null)))
+        b = new Node[int](2, new Node[int](3, new Node[int](10, null)))
+        cur = Main.merge(a, b)
+        out = ""
+        while cur != null:
+            out += str(cur.value) + " "
+            cur = cur.next
+        print(out)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why is <code>get(i)</code> O(n) on a linked list?</summary><p>There's no way to jump to a node; you must follow <code>next</code> from the head i times.</p></details>
+<details><summary>What does the two-pointer trick find?</summary><p>The middle of a list in one pass (and, with the same idea, whether the list has a cycle).</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>A linked list is a chain of nodes; the list remembers the head (and often the tail).</li>
+<li>Front insert and remove are O(1); indexing is O(n).</li>
+<li>Pointer algorithms: save <code>next</code> before you change it, and draw diagrams.</li>
+<li>Doubly linked lists need <code>weak</code> back-pointers in Quill.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

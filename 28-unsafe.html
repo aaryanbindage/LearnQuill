@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Raw memory with bring unsafe</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="28-unsafe">
+<main><article>
+<h1>Raw memory with bring unsafe</h1>
+<p class="lede">Quill normally keeps you safe: memory is managed, indexes are checked, null is caught. But operating systems, drivers, file formats and C libraries all need direct control over bytes in memory. Quill lets you do it, but only in files that announce it with <code>bring unsafe</code>.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Allocate, read, write and free memory by hand with <code>Mem</code>.</li>
+<li>Use pointer arithmetic: addresses are just ints.</li>
+<li>Lay out a struct and an array of structs yourself.</li>
+<li>Understand what's checked, what isn't, and how to find leaks.</li>
+</ul><p class="time">About 50 minutes.</p></section>
+
+<h2>Opting in</h2>
+<p>Only a file that starts with <code>bring unsafe</code> can use <code>Mem</code>. Try deleting that line from the example below and the compiler refuses. This is deliberate: in a big project, you can find every line that touches raw memory just by searching for <code>bring unsafe</code>.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring unsafe
+
+class Main:
+    static def main():
+        p = Mem.alloc(4 * 8)                  # room for four 64-bit ints
+        for i in range(4):
+            Mem.write64(p + i * 8, i * i)     # p[i] = i * i
+        for i in range(4):
+            print(Mem.read64(p + i * 8))
+        Mem.free(p)
+</textarea>
+<p><code>Mem.alloc(32)</code> returns an <dfn>address</dfn>: a plain <code>int</code> saying where 32 bytes start. The int at index <code>i</code> is <code>i * 8</code> bytes further on, because each int is 8 bytes. Computing addresses like that is <dfn>pointer arithmetic</dfn>.</p>
+
+<h2>Bytes and sizes</h2>
+<p>You can read and write 1, 2, 4 or 8 bytes at a time, and choose whether the value is signed:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring unsafe
+
+class Main:
+    static def main():
+        p = Mem.zalloc(8)                 # zero-filled
+        Mem.write32(p, 0x11223344)
+        for i in range(4):
+            print("byte", i, "=", Mem.read8(p + i).toHex())
+        Mem.write8(p, 255)
+        print("unsigned:", Mem.read8(p), " signed:", Mem.readI8(p))
+        Mem.free(p)
+</textarea>
+<p>The bytes come out as <code>44 33 22 11</code>: lowest byte first. That's called <dfn>little-endian</dfn>, and it's how almost every modern processor stores numbers. And the same byte, <code>0xff</code>, reads as 255 unsigned or −1 signed. The bits are the same; only your interpretation changes.</p>
+<table>
+<tr><th>Read / write</th><th>Bytes</th><th>C type</th></tr>
+<tr><td><code>read8</code> / <code>readI8</code> / <code>write8</code></td><td>1</td><td><code>uint8_t</code> / <code>int8_t</code></td></tr>
+<tr><td><code>read16</code> / <code>readI16</code> / <code>write16</code></td><td>2</td><td><code>uint16_t</code> / <code>int16_t</code></td></tr>
+<tr><td><code>read32</code> / <code>readI32</code> / <code>write32</code></td><td>4</td><td><code>uint32_t</code> / <code>int32_t</code></td></tr>
+<tr><td><code>read64</code> / <code>write64</code></td><td>8</td><td><code>int64_t</code></td></tr>
+<tr><td><code>readFloat</code> / <code>writeFloat</code></td><td>8</td><td><code>double</code></td></tr>
+<tr><td><code>readFloat32</code> / <code>writeFloat32</code></td><td>4</td><td><code>float</code></td></tr>
+</table>
+
+<h2>A struct by hand</h2>
+<p>In C you'd write <code>struct Particle { double x, y; int32_t life; }</code>. Without a struct keyword, you decide the <dfn>layout</dfn> yourself: which byte offset each field lives at.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring unsafe
+
+# Particle: x at 0 (8 bytes), y at 8 (8 bytes), life at 16 (4 bytes). Size 20.
+class Particles:
+    static def SIZE() -> int:
+        return 20
+
+    static def at(base: int, i: int) -> int:
+        return base + i * Particles.SIZE()
+
+    static def set(p: int, x: float, y: float, life: int):
+        Mem.writeFloat(p, x)
+        Mem.writeFloat(p + 8, y)
+        Mem.write32(p + 16, life)
+
+    static def show(p: int) -> str:
+        return "(" + str(Mem.readFloat(p)) + ", " + str(Mem.readFloat(p + 8)) + ") life " + str(Mem.readI32(p + 16))
+
+class Main:
+    static def main():
+        n = 3
+        base = Mem.zalloc(n * Particles.SIZE())
+        for i in range(n):
+            Particles.set(Particles.at(base, i), i * 1.5, 10 - i * 2.0, 100 - i * 10)
+        for i in range(n):
+            print(i, Particles.show(Particles.at(base, i)))
+        print("bytes used:", n * Particles.SIZE())
+        Mem.free(base)
+</textarea>
+<p>Three particles take exactly 60 bytes, with no headers, counts or vtables. That's the attraction of raw memory: total control over size and layout. Compare with a Quill object, which carries a 16-byte header and a vtable pointer.</p>
+
+<h2>Growing a buffer</h2>
+<p><code>Mem.realloc</code> resizes a block, moving it if necessary. Here's the heart of a growable array, the same idea <code>List</code> uses inside:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring unsafe
+
+class IntBuffer:
+    data: int
+    size: int
+    cap: int
+
+    def init(self):
+        self.cap = 2
+        self.data = Mem.alloc(self.cap * 8)
+
+    def push(self, v: int):
+        if self.size == self.cap:
+            self.cap *= 2
+            self.data = Mem.realloc(self.data, self.cap * 8)
+            print("  grew to", self.cap)
+        Mem.write64(self.data + self.size * 8, v)
+        self.size += 1
+
+    def get(self, i: int) -> int:
+        if i < 0 or i >= self.size:
+            throw new Error("index " + str(i) + " out of range")
+        return Mem.read64(self.data + i * 8)
+
+    def deinit(self):
+        Mem.free(self.data)
+
+class Main:
+    static def main():
+        b = new IntBuffer()
+        for i in range(10):
+            b.push(i * 10)
+        print(b.get(7), "of", b.size)
+        b = null
+        print("unfreed Mem blocks:", Mem.live())
+</textarea>
+<p>This is the right way to use unsafe code: <strong>wrap it in a safe class</strong>. <code>get</code> checks its bounds, and <code>deinit</code> frees the memory, so code using <code>IntBuffer</code> never touches an address and can't leak.</p>
+
+<h2>Strings and C</h2>
+<p>C strings are bytes ending in a zero. <code>Mem.fromStr</code> copies a Quill string into new raw memory (which you must free), and <code>Mem.toStr</code> copies one back:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring unsafe
+
+class Main:
+    static def main():
+        c = Mem.fromStr("quill")
+        Mem.write8(c, 81)                 # capital Q
+        i = 0
+        while Mem.read8(c + i) != 0:
+            i += 1
+        print(Mem.toStr(c), "has", i, "bytes before the zero")
+        Mem.free(c)
+</textarea>
+
+<h2>What isn't checked</h2>
+<p>Only a null address and a negative size are caught. Everything else is your responsibility, exactly as in C:</p>
+<ul>
+<li>Reading or writing past the end of a block.</li>
+<li>Using a block after <code>free</code> (a “use after free”).</li>
+<li>Freeing a block twice.</li>
+<li>Forgetting to free (a leak).</li>
+</ul>
+<p>These are <dfn>undefined behaviour</dfn>: the program may crash, may print garbage, or may seem to work and fail later somewhere unrelated. That's why the browser examples here are short and careful. <code>Mem.live()</code> counts blocks not yet freed, which is your best friend for catching leaks:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring unsafe
+
+class Main:
+    static def main():
+        a = Mem.alloc(16)
+        b = Mem.alloc(16)
+        Mem.free(a)
+        print("blocks still allocated:", Mem.live())     # 1: we forgot b
+        Mem.free(b)
+        print("blocks still allocated:", Mem.live())
+</textarea>
+
+<div class="quiz"><p>An array of 10 <code>int32</code> values starts at address <code>p</code>. Where is element 3?</p>
+<button><code>p + 3</code></button><button data-correct><code>p + 12</code></button><button><code>p + 24</code></button>
+<p class="why">Each int32 is 4 bytes, so element 3 starts 3 × 4 = 12 bytes in.</p></div>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Forgetting to multiply by the element size: <code>p + i</code> instead of <code>p + i * 8</code>.</li>
+<li>Expecting reference counting to free <code>Mem</code> blocks. It doesn't know they exist.</li>
+<li>Letting raw addresses spread through your program. Keep them inside one class with a safe interface.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write <code>reverseBytes(p, n)</code> that reverses <code>n</code> bytes in place, and test it on a C string made with <code>Mem.fromStr</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring unsafe
+
+class Main:
+    static def reverseBytes(p: int, n: int):
+        i = 0
+        j = n - 1
+        while i < j:
+            t = Mem.read8(p + i)
+            Mem.write8(p + i, Mem.read8(p + j))
+            Mem.write8(p + j, t)
+            i += 1
+            j -= 1
+
+    static def main():
+        s = Mem.fromStr("stressed")
+        Main.reverseBytes(s, 8)
+        print(Mem.toStr(s))
+        Mem.free(s)
+</textarea></details></li>
+<li><p>Lay out a 2D grid of 5×4 bytes in one block (row-major: index = y × width + x), draw a diagonal of <code>#</code> (35) on a background of <code>.</code> (46), and print it row by row.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring unsafe
+bring std.text
+
+class Main:
+    static def main():
+        w = 5
+        h = 4
+        g = Mem.alloc(w * h)
+        Mem.fill(g, 46, w * h)
+        for i in range(h):
+            Mem.write8(g + i * w + i, 35)
+        for y in range(h):
+            row = ""
+            for x in range(w):
+                row += Text.chr(Mem.read8(g + y * w + x))
+            print(row)
+        Mem.free(g)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why must a file say <code>bring unsafe</code>?</summary><p>So raw memory access is opt-in and easy to find; other files can't use <code>Mem</code>.</p></details>
+<details><summary>What does little-endian mean?</summary><p>The lowest byte of a number is stored at the lowest address.</p></details>
+<details><summary>How should unsafe code be organised?</summary><p>Hidden inside a small class with a safe, checked interface that frees its memory in <code>deinit</code>.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>bring unsafe</code> unlocks <code>Mem</code> for one file.</li>
+<li>Addresses are ints; you do the arithmetic and choose the layout.</li>
+<li>Every <code>alloc</code> needs exactly one <code>free</code>; <code>Mem.live()</code> helps you check.</li>
+<li>Out-of-bounds access, use after free and double free are undefined behaviour. Wrap unsafe code in safe classes.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Text, bytes, encodings and hashing</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="23-text-bytes">
+<main><article>
+<h1>Text, bytes, encodings and hashing</h1>
+<p class="lede">A string looks like letters, but the computer stores bytes: numbers from 0 to 255. Once you can see the bytes, a whole world opens up: encodings like hex and Base64, checksums, and cryptographic hashes that fingerprint any piece of data.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>See a string's bytes and build strings from bytes.</li>
+<li>Understand ASCII and why <code>"é".length()</code> is 2.</li>
+<li>Encode bytes as hex and Base64.</li>
+<li>Compute checksums and SHA-256 hashes, and know what they're for.</li>
+</ul><p class="time">About 50 minutes.</p></section>
+
+<h2>Strings are bytes</h2>
+<p>Every character you've typed so far is <dfn>ASCII</dfn>: a code from 1 to 127. <code>"A"</code> is 65, <code>"a"</code> is 97, a space is 32. <code>std.text</code> lets you go back and forth:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.text
+
+class Main:
+    static def main():
+        bs = Text.bytes("Hi Quill")
+        for b in bs:
+            print(b, Text.chr(b))
+        print(Text.fromBytes([81, 117, 105, 108, 108]))
+</textarea>
+<p>In Quill, bytes are written as a <code>List[int]</code> with each element 0–255. You can also read one byte straight from a string with <code>s.byteAt(i)</code>.</p>
+
+<h3>Letters are just numbers</h3>
+<p>Because letters are numbers, you can do arithmetic on them. A Caesar cipher shifts every letter along the alphabet:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.text
+
+class Main:
+    static def caesar(s: str, shift: int) -> str:
+        out = new List[int]()
+        for b in Text.bytes(s):
+            if b >= 65 and b <= 90:
+                b = 65 + (b - 65 + shift + 26) % 26
+            elif b >= 97 and b <= 122:
+                b = 97 + (b - 97 + shift + 26) % 26
+            out.add(b)
+        return Text.fromBytes(out)
+
+    static def main():
+        secret = Main.caesar("Hello, World!", 3)
+        print(secret)
+        print(Main.caesar(secret, -3))
+</textarea>
+
+<h3>Beyond ASCII</h3>
+<p>Quill strings are <dfn>UTF-8</dfn>. ASCII characters take one byte each, but other characters take two to four. Methods like <code>length()</code> count <em>bytes</em>:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.text
+
+class Main:
+    static def main():
+        for s in ["cafe", "café", "日本"]:
+            print(s, "has", s.length(), "bytes:", Text.bytes(s).size())
+</textarea>
+<div class="callout warn"><span class="label">Bytes, not characters</span><p>Reversing, slicing or upper-casing non-ASCII text byte by byte can produce garbage. For English text this never matters. For names and other languages, be careful with byte-level methods.</p></div>
+
+<h2>Showing bytes as text: hex and Base64</h2>
+<p>Binary data, like a hash or an encrypted message, can contain any byte, including ones that aren't printable. To show it or store it as text, we <dfn>encode</dfn> it. Hex writes every byte as two hex digits. Base64 is more compact: three bytes become four characters.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.text
+bring std.encoding
+
+class Main:
+    static def main():
+        bs = Text.bytes("Quill!")
+        h = Hex.encode(bs)
+        b64 = Base64.encode(bs)
+        print("hex:   ", h)
+        print("base64:", b64)
+        print(Text.fromBytes(Hex.decode(h)))
+        print(Text.fromBytes(Base64.decode(b64)))
+</textarea>
+<p>Encoding is not encryption. Anyone can decode Base64. It's just a way of writing bytes using safe characters.</p>
+
+<h2>Checksums</h2>
+<p>A <dfn>checksum</dfn> is a small number computed from data, used to detect accidental damage. Zip files and PNG images use <code>crc32</code>. Change one byte and the checksum changes:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.text
+bring std.hash
+
+class Main:
+    static def main():
+        print(Hash.crc32(Text.bytes("The quick brown fox")))
+        print(Hash.crc32(Text.bytes("The quick brown fax")))
+</textarea>
+
+<h2>Cryptographic hashes</h2>
+<p>A <dfn>cryptographic hash</dfn> like SHA-256 turns any amount of data into 32 bytes, with special properties:</p>
+<ul>
+<li>The same input always gives the same hash.</li>
+<li>Changing even one bit of the input changes about half the output bits.</li>
+<li>You can't work backwards from the hash to the input, and nobody can find two inputs with the same hash.</li>
+</ul>
+<textarea class="code" data-lang="quill" data-run>
+bring std.hash
+
+class Main:
+    static def main():
+        print(Hash.sha256Hex("abc"))
+        print(Hash.sha256Hex("abd"))
+        print(Hash.sha256Hex(""))
+</textarea>
+<p>Those first digits, <code>ba7816bf…</code>, are the official test value for SHA-256 of “abc”, so this implementation agrees with every other one in the world.</p>
+<p>Hashes are used to check downloads, to name things by their content (git names every commit by a hash), and to detect changes cheaply: compare two hashes instead of two big files.</p>
+
+<h3>Keyed hashes</h3>
+<p>A plain hash proves data hasn't changed <em>by accident</em>. To prove it wasn't changed by someone who could also recompute the hash, mix in a secret key with <code>hmacSha256</code>. Only someone with the key can produce a matching tag:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.text
+bring std.encoding
+bring std.hash
+
+class Main:
+    static def main():
+        key = Text.bytes("server-secret")
+        msg = Text.bytes("user=ada;admin=false")
+        tag = Hex.encode(Hash.hmacSha256(key, msg))
+        print(tag)
+        forged = Text.bytes("user=ada;admin=true")
+        print(Hex.encode(Hash.hmacSha256(key, forged)) == tag)
+</textarea>
+
+<div class="quiz"><p>You Base64-encode a password before saving it. Is it protected?</p>
+<button>Yes, it's unreadable</button><button data-correct>No, anyone can decode Base64</button><button>Only if it's longer than 8 characters</button>
+<p class="why">Base64 is an encoding, not encryption. Passwords need a slow, salted hash such as <code>Crypto.hashPassword</code>, covered in lesson 64.</p></div>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Thinking encoding (hex, Base64) hides data. It doesn't.</li>
+<li>Using crc32 to detect tampering. It's for accidents; use HMAC for attackers.</li>
+<li>Passing a byte above 255, or a zero byte, to <code>Text.fromBytes</code>. It throws, because Quill strings can't contain byte 0.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write a ROT13 function (a Caesar shift of 13) and show that applying it twice gives back the original.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring std.text
+
+class Main:
+    static def rot13(s: str) -> str:
+        out = new List[int]()
+        for b in Text.bytes(s):
+            if b >= 65 and b <= 90:
+                b = 65 + (b - 65 + 13) % 26
+            elif b >= 97 and b <= 122:
+                b = 97 + (b - 97 + 13) % 26
+            out.add(b)
+        return Text.fromBytes(out)
+
+    static def main():
+        s = Main.rot13("Why did the chicken cross the road?")
+        print(s)
+        print(Main.rot13(s))
+</textarea></details></li>
+<li><p>Write a function that checks a “download”: given text and an expected SHA-256 hex string, print OK or CORRUPT.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring std.hash
+
+class Main:
+    static def verify(data: str, expected: str):
+        if Hash.sha256Hex(data) == expected:
+            print("OK")
+        else:
+            print("CORRUPT")
+
+    static def main():
+        good = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        Main.verify("abc", good)
+        Main.verify("abc ", good)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>How many bytes does a SHA-256 hash have, and how long is it in hex?</summary><p>32 bytes, 64 hex characters.</p></details>
+<details><summary>What's the difference between a checksum and an HMAC?</summary><p>A checksum catches accidental changes; an HMAC also needs a secret key, so it catches deliberate ones.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Strings are UTF-8 bytes; <code>Text.bytes</code>, <code>Text.fromBytes</code> and <code>Text.chr</code> convert.</li>
+<li>Hex and Base64 write bytes as text. They are not secret.</li>
+<li><code>crc32</code> detects accidents; <code>sha256</code> fingerprints data; <code>hmacSha256</code> adds a key.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

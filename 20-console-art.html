@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Colour and text art</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="20-console-art">
+<main><article>
+<h1>Colour and text art</h1>
+<p class="lede">Programs that only print plain lines get dull fast. The terminal can do colour, bold text, boxes and whole pictures made of characters. Two standard modules make that easy: <code>std.console</code> for talking to the terminal, and <code>std.art</code> for drawing in it.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Print in colour and style with <code>Console.paint</code>, <code>bold</code> and friends.</li>
+<li>Understand what an ANSI escape sequence is.</li>
+<li>Draw shapes and text on a <code>Canvas</code>.</li>
+<li>Make banners, boxes and bar charts.</li>
+</ul><p class="time">About 40 minutes.</p></section>
+
+<h2>Colour in one line</h2>
+<textarea class="code" data-lang="quill" data-run>
+bring std.console
+
+class Main:
+    static def main():
+        Console.init()
+        print(Console.paint("error:", Console.red()), "file not found")
+        print(Console.paint("ok", Console.green()), "all tests passed")
+        print(Console.bold("bold"), Console.underline("underlined"), Console.dim("dim"))
+        print(Console.paintOn(" warning ", Console.black(), Console.yellow()))
+</textarea>
+<p>Call <code>Console.init()</code> once before using colour. On Windows it switches the console into colour mode; elsewhere it does nothing, so always calling it keeps your program portable.</p>
+<p><code>paint</code> doesn't print anything itself. It <em>returns a string</em> with the colour codes around your text, so you can combine it with <code>print</code>, store it, or join it with other strings.</p>
+
+<h2>What's really in that string?</h2>
+<p>Terminals understand <dfn>escape sequences</dfn>: invisible instructions mixed into the text, starting with the ESC character (byte 27). <code>ESC[31m</code> means “red from now on”, and <code>ESC[0m</code> means “back to normal”. Let's make them visible:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.console
+
+class Main:
+    static def main():
+        s = Console.paint("hi", Console.red())
+        print("length of the painted string:", s.length())
+        print("but 'hi' is only", "hi".length(), "characters")
+        print(s.replace(Console.esc(), "ESC"))
+</textarea>
+<div class="callout warn"><span class="label">Watch out</span><p>Because colour codes are extra characters, <code>length()</code> counts them, and padding painted text with <code>padRight</code> lines up wrongly. Pad first, then paint. And if your output goes to a file instead of a terminal, the codes show up as junk.</p></div>
+
+<h2>256 colours</h2>
+<p>Colours 0 to 15 are the standard and bright ones. 16 to 255 are a palette, and <code>Console.rgb(r, g, b)</code> finds the nearest match for any red, green and blue mix (each 0–255):</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.console
+
+class Main:
+    static def main():
+        Console.init()
+        line = ""
+        for i in range(24):
+            line += Console.paintOn(" ", 0, Console.rgb(i * 11, 40, 255 - i * 11))
+        print(line)
+        line = ""
+        for i in range(24):
+            line += Console.paintOn(" ", 0, 232 + i)
+        print(line)
+</textarea>
+
+<h2>Drawing on a canvas</h2>
+<p><code>std.art</code> gives you a <code>Canvas</code>: a grid of characters, each with an optional colour. You draw on it, then show it all at once. Coordinates start at (0, 0) in the top left, x going right and y going down. Anything off the edge is ignored, so you can't crash it by drawing outside.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.console
+bring std.art
+
+class Main:
+    static def main():
+        Console.init()
+        c = new Canvas(40, 12)
+        c.frame(0, 0, 40, 12, Console.gray())
+        c.fillEllipse(12, 6, 8, 4, "#", Console.red())
+        c.line(1, 1, 38, 10, "*", Console.yellow())
+        c.rect(26, 2, 10, 5, "o", Console.cyan())
+        c.text(15, 5, "hello", Console.white())
+        c.show()
+</textarea>
+<p>Terminal cells are about twice as tall as they are wide. That's why the ellipse above is 8 wide and 4 tall: it comes out looking roughly round.</p>
+<table>
+<tr><th>Method</th><th>Draws</th></tr>
+<tr><td><code>plot(x, y, ch, color)</code></td><td>one cell</td></tr>
+<tr><td><code>line</code>, <code>rect</code>, <code>fillRect</code>, <code>frame</code></td><td>lines and boxes</td></tr>
+<tr><td><code>circle</code>, <code>fillCircle</code>, <code>ellipse</code>, <code>fillEllipse</code></td><td>round shapes</td></tr>
+<tr><td><code>text(x, y, s, color)</code></td><td>a string</td></tr>
+<tr><td><code>floodFill(x, y, ch, color)</code></td><td>paint-bucket fill</td></tr>
+<tr><td><code>draw(other, x, y)</code></td><td>stamps another canvas onto this one</td></tr>
+<tr><td><code>toString()</code> / <code>show()</code></td><td>plain text / print in colour</td></tr>
+</table>
+
+<h3>Plotting a function</h3>
+<p>With a loop and <code>plot</code> you can graph anything. Here's a sine wave:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.console
+bring std.art
+bring std.math
+
+class Main:
+    static def main():
+        Console.init()
+        w = 60
+        h = 15
+        c = new Canvas(w, h)
+        c.line(0, h / 2, w - 1, h / 2, "-", Console.gray())
+        for x in range(w):
+            y = h / 2 - int(Math.round(Math.sin(x * Math.tau() / w) * (h / 2 - 1)))
+            c.plot(x, y, "o", Console.green())
+        c.show()
+</textarea>
+
+<h2>Ready-made art</h2>
+<textarea class="code" data-lang="quill" data-run>
+bring std.console
+bring std.art
+
+class Main:
+    static def main():
+        Console.init()
+        Banner.show("QUILL!", Console.magenta())
+        print(Art.rainbow("a rainbow of letters"))
+        print(Art.rule(30, "="))
+        print(Art.boxed(["Quill", "compiles to native code", "and draws boxes"]))
+</textarea>
+
+<h3>Bar charts</h3>
+<textarea class="code" data-lang="quill" data-run>
+bring std.console
+bring std.art
+
+class Main:
+    static def main():
+        Console.init()
+        sales = [3, 7, 4, 9, 6, 2, 8]
+        c = new Canvas(sales.size() * 2, 10)
+        c.bars(sales, "#", Console.blue())
+        c.show()
+        print(" M T W T F S S")
+</textarea>
+
+<div class="quiz"><p>Why does <code>Console.paint("ok", Console.green()).length()</code> give more than 2?</p>
+<button>Because colours are stored as Unicode emoji</button><button data-correct>The returned string includes the invisible escape codes</button><button>It's a bug in std.console</button>
+<p class="why">Colour is done with escape sequences mixed into the string, and <code>length()</code> counts every byte.</p></div>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Calling <code>Console.paint(...)</code> on its own line and expecting output. It returns a string; print it.</li>
+<li>Drawing round shapes with equal width and height: they look tall and thin. Make the width double.</li>
+<li>Padding text after painting it, so columns don't line up.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Print the numbers 1 to 20, painting primes green and the rest gray.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring std.console
+bring std.math
+
+class Main:
+    static def main():
+        Console.init()
+        line = ""
+        for n in range(1, 21):
+            color = Console.gray()
+            if Math.isPrime(n):
+                color = Console.green()
+            line += Console.paint(str(n), color) + " "
+        print(line)
+</textarea></details></li>
+<li><p>Draw a house on a 30×14 canvas: a framed square body, two lines for the roof, and a door.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring std.console
+bring std.art
+
+class Main:
+    static def main():
+        Console.init()
+        c = new Canvas(30, 14)
+        c.frame(5, 6, 20, 8, Console.white())
+        c.line(5, 6, 15, 1, "/", Console.red())
+        c.line(15, 1, 24, 6, "\\", Console.red())
+        c.fillRect(13, 10, 4, 4, "#", Console.yellow())
+        c.show()
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does <code>Console.init()</code> do?</summary><p>Enables colour (and UTF-8) on Windows consoles. It's harmless elsewhere, so call it once in any program that uses colour.</p></details>
+<details><summary>Where is (0, 0) on a canvas?</summary><p>The top-left corner; y grows downwards.</p></details>
+<details><summary>What happens if you draw outside the canvas?</summary><p>Nothing; off-grid cells are ignored.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>Console.paint</code>, <code>paintOn</code>, <code>bold</code>, etc. return strings wrapped in escape codes.</li>
+<li><code>Console.rgb</code> picks the nearest of 256 colours.</li>
+<li><code>Canvas</code> is a character grid you draw on, then <code>show()</code>.</li>
+<li><code>Banner</code>, <code>Art.boxed</code>, <code>Art.rainbow</code> and <code>bars</code> are ready-made helpers.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

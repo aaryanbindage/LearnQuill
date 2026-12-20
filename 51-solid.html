@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Designing with interfaces: SOLID</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="51-solid">
+<main><article>
+<h1>Designing with interfaces: SOLID</h1>
+<p class="lede">Writing code that works is the first half of programming. The second half is writing code that keeps working as it grows and changes, code other people (including future you) can extend without breaking. The SOLID principles are five rules of thumb for that, and in Quill most of them come down to using interfaces well.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Split classes by responsibility (single responsibility).</li>
+<li>Add features without editing working code (open/closed).</li>
+<li>Make subclasses that can truly stand in for their parents (Liskov substitution).</li>
+<li>Keep interfaces small (interface segregation).</li>
+<li>Depend on interfaces, not concrete classes, and inject dependencies (dependency inversion).</li>
+</ul><p class="time">About 65 minutes.</p></section>
+
+<h2>A class that does too much</h2>
+<p>Here's an order processor that works fine, until anything changes:</p>
+<textarea class="code" data-lang="quill" data-run>
+class OrderProcessor:
+    def process(self, item: str, qty: int, price: int, kind: str):
+        total = qty * price
+        if kind == "member":
+            total = total * 90 / 100
+        elif kind == "staff":
+            total = total * 70 / 100
+        print("RECEIPT: " + str(qty) + " x " + item + " = " + str(total))
+        print("[log] saved order for " + item)
+
+class Main:
+    static def main():
+        p = new OrderProcessor()
+        p.process("pen", 3, 150, "member")
+        p.process("book", 1, 1200, "staff")
+</textarea>
+<p>Pricing rules, receipt formatting and storage are tangled in one method. A new customer type means editing it; a new receipt format means editing it; testing the discount means printing receipts. Let's fix it one principle at a time.</p>
+
+<h2>S: single responsibility</h2>
+<p><strong>A class should have one reason to change.</strong> Pricing, formatting and saving change for different reasons (marketing, design, infrastructure), so they belong in different classes.</p>
+
+<h2>O: open for extension, closed for modification</h2>
+<p><strong>Add behaviour by adding code, not by editing working code.</strong> That <code>if kind == …</code> chain must be edited for every new customer type. Replace it with an interface, and each type becomes a new class:</p>
+<textarea class="code" data-lang="quill" data-module="pricing.ql">
+interface Discount:
+    def apply(self, total: int) -> int
+    def label(self) -> str
+
+class NoDiscount < Discount:
+    def apply(self, total: int) -> int:
+        return total
+    def label(self) -> str:
+        return "regular"
+
+class PercentOff < Discount:
+    pct: int
+    name: str
+    def init(self, name: str, pct: int):
+        self.name = name
+        self.pct = pct
+    def apply(self, total: int) -> int:
+        return total * (100 - self.pct) / 100
+    def label(self) -> str:
+        return self.name + " (-" + str(self.pct) + "%)"
+
+class Order:
+    item: str
+    qty: int
+    price: int
+    discount: Discount
+    def init(self, item: str, qty: int, price: int, discount: Discount):
+        self.item = item
+        self.qty = qty
+        self.price = price
+        self.discount = discount
+    def total(self) -> int:
+        return self.discount.apply(self.qty * self.price)
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring pricing
+
+class BuyTwoGetOneFree < Discount:     # a new rule: no existing code changed
+    unit: int
+    def init(self, unit: int):
+        self.unit = unit
+    def apply(self, total: int) -> int:
+        free = total / self.unit / 3
+        return total - free * self.unit
+    def label(self) -> str:
+        return "3 for 2"
+
+class Main:
+    static def main():
+        orders = [new Order("pen", 3, 150, new PercentOff("member", 10)),
+                  new Order("book", 1, 1200, new PercentOff("staff", 30)),
+                  new Order("mug", 6, 400, new BuyTwoGetOneFree(400)),
+                  new Order("card", 2, 300, new NoDiscount())]
+        for o in orders:
+            print(o.item.padRight(5, " "), o.discount.label().padRight(16, " "), o.total())
+</textarea>
+
+<h2>L: Liskov substitution</h2>
+<p><strong>A subclass must work anywhere its parent does, without surprises.</strong> The classic trap: a <code>Square</code> is a rectangle in maths, so make <code>Square &lt; Rectangle</code>? But code that sets a rectangle's width and expects its height unchanged breaks for squares:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Rectangle:
+    w: int
+    h: int
+    def setWidth(self, w: int):
+        self.w = w
+    def setHeight(self, h: int):
+        self.h = h
+    def area(self) -> int:
+        return self.w * self.h
+
+class Square < Rectangle:
+    def setWidth(self, w: int):       # keep it square...
+        self.w = w
+        self.h = w
+    def setHeight(self, h: int):
+        self.w = h
+        self.h = h
+
+class Main:
+    static def stretch(r: Rectangle) -> int:
+        r.setWidth(5)
+        r.setHeight(4)
+        return r.area()               # a caller expects 20
+
+    static def main():
+        print("rectangle:", Main.stretch(new Rectangle()))
+        print("square:   ", Main.stretch(new Square()), "  <- surprise")
+</textarea>
+<p>The fix is to not make <code>Square</code> a subclass of a <em>mutable</em> <code>Rectangle</code>. Both can implement a <code>Shape</code> interface with <code>area()</code> instead. Inheritance should model “can be used as”, not “is a kind of, in everyday speech”.</p>
+
+<div class="quiz"><p>A <code>ReadOnlyList</code> subclass of <code>List</code> throws an error from <code>add</code>. Which principle does that break?</p>
+<button>Single responsibility</button><button data-correct>Liskov substitution</button><button>Interface segregation</button>
+<p class="why">Code that accepts any <code>List</code> expects <code>add</code> to work. A subclass that refuses can't stand in for its parent.</p></div>
+
+<h2>I: interface segregation</h2>
+<p><strong>Many small interfaces beat one big one.</strong> If a <code>Device</code> interface has <code>print</code>, <code>scan</code> and <code>fax</code>, a simple printer must implement scanning and faxing with fake methods. Split it, and let classes promise only what they can do:</p>
+<textarea class="code" data-lang="quill" data-run>
+interface Printer:
+    def printDoc(self, doc: str)
+
+interface Scanner:
+    def scan(self) -> str
+
+class BasicPrinter < Printer:
+    def printDoc(self, doc: str):
+        print("printing:", doc)
+
+class OfficeMachine < Printer, Scanner:
+    def printDoc(self, doc: str):
+        print("office printing:", doc)
+    def scan(self) -> str:
+        return "scanned page"
+
+class Main:
+    static def printAll(ps: List[Printer], doc: str):
+        for p in ps:
+            p.printDoc(doc)
+
+    static def main():
+        office = new OfficeMachine()
+        ps: List[Printer] = [new BasicPrinter(), office]
+        Main.printAll(ps, "report.pdf")
+        s: Scanner = office
+        print(s.scan())
+</textarea>
+
+<h2>D: dependency inversion</h2>
+<p><strong>High-level code should depend on interfaces, not on concrete details.</strong> If <code>Checkout</code> creates a <code>FileStore</code> inside itself, it's welded to the file system: you can't test it without files, or switch to a database. Instead, ask for a <code>Store</code> in the constructor. That's <dfn>dependency injection</dfn>: the caller decides which implementation to use.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring pricing
+
+interface Store:
+    def save(self, line: str)
+
+interface ReceiptFormatter:
+    def format(self, o: Order) -> str
+
+class ConsoleStore < Store:
+    def save(self, line: str):
+        print("[saved] " + line)
+
+class MemoryStore < Store:            # perfect for tests
+    lines: List[str]
+    def init(self):
+        self.lines = new List[str]()
+    def save(self, line: str):
+        self.lines.add(line)
+
+class PlainReceipt < ReceiptFormatter:
+    def format(self, o: Order) -> str:
+        return str(o.qty) + " x " + o.item + " = " + str(o.total())
+
+class Checkout:
+    store: Store
+    fmt: ReceiptFormatter
+    def init(self, store: Store, fmt: ReceiptFormatter):
+        self.store = store
+        self.fmt = fmt
+    def complete(self, o: Order) -> str:
+        r = self.fmt.format(o)
+        self.store.save(o.item + "," + str(o.total()))
+        return r
+
+class Main:
+    static def main():
+        live = new Checkout(new ConsoleStore(), new PlainReceipt())
+        print(live.complete(new Order("pen", 3, 150, new PercentOff("member", 10))))
+
+        mem = new MemoryStore()
+        test = new Checkout(mem, new PlainReceipt())
+        test.complete(new Order("book", 2, 1000, new NoDiscount()))
+        print("test check:", mem.lines.size() == 1 and mem.lines[0] == "book,2000")
+</textarea>
+<p>Look at the result: <code>Checkout</code> doesn't know or care where orders are saved or how receipts look. Each piece can be changed, tested or replaced on its own.</p>
+
+<div class="callout warn"><span class="label">Don't overdo it</span><p>SOLID principles are tools, not laws. An interface with one implementation that will never have another is just extra code. Start simple; introduce an interface when you have a second implementation, a test that needs a fake, or a clear reason to expect change.</p></div>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>“God classes” that know everything: split by reason to change.</li>
+<li>Using inheritance to share code between unrelated things; prefer composition (a field) or an interface with a default method.</li>
+<li>Creating dependencies with <code>new</code> deep inside a class you'll want to test.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add a <code>ShoutingReceipt</code> formatter that prints the receipt in capitals, without changing <code>Checkout</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring pricing
+
+interface ReceiptFormatter:
+    def format(self, o: Order) -> str
+
+class ShoutingReceipt < ReceiptFormatter:
+    def format(self, o: Order) -> str:
+        return (o.item + " x" + str(o.qty) + " TOTAL " + str(o.total())).upper() + "!"
+
+class Main:
+    static def main():
+        f: ReceiptFormatter = new ShoutingReceipt()
+        print(f.format(new Order("pen", 3, 150, new NoDiscount())))
+</textarea></details></li>
+<li><p>Redesign Square/Rectangle with a <code>Shape</code> interface so that the substitution problem can't happen.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+interface Shape:
+    def area(self) -> int
+
+class Rect < Shape:
+    w: int
+    h: int
+    def init(self, w: int, h: int):
+        self.w = w
+        self.h = h
+    def area(self) -> int:
+        return self.w * self.h
+
+class Sq < Shape:
+    side: int
+    def init(self, s: int):
+        self.side = s
+    def area(self) -> int:
+        return self.side * self.side
+
+class Main:
+    static def main():
+        shapes: List[Shape] = [new Rect(5, 4), new Sq(3)]
+        for s in shapes:
+            print(s.area())
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does “one reason to change” mean?</summary><p>A class should be responsible to one concern, so changes in unrelated areas don't force edits to it.</p></details>
+<details><summary>What is dependency injection?</summary><p>Passing a class the objects it depends on (usually as interfaces) instead of having it create them.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><b>S</b>: one responsibility per class. <b>O</b>: extend by adding classes.</li>
+<li><b>L</b>: subclasses must be true substitutes. <b>I</b>: small, focused interfaces.</li>
+<li><b>D</b>: depend on interfaces and inject implementations; tests get fakes for free.</li>
+<li>Apply them when they pay off, not by reflex.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

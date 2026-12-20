@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cross compiling</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="34-cross">
+<main><article>
+<h1>Cross compiling</h1>
+<p class="lede">You write your program on a Mac, but your friend uses Windows, your server runs Linux on ARM, and your Raspberry Pi is different again. A native program only runs on the operating system and processor it was built for. <dfn>Cross compiling</dfn> means building for a different machine than the one you're on, and Quill does it with one flag.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Understand what makes programs platform-specific: CPU, operating system and C library.</li>
+<li>Read target triples like <code>aarch64-linux-gnu</code>.</li>
+<li>Build for Windows, Linux and macOS from any of them.</li>
+<li>Check what you built, and know the rules and limits.</li>
+</ul><p class="time">About 35 minutes.</p></section>
+
+<h2>Why one program doesn't run everywhere</h2>
+<p>Three things differ between machines:</p>
+<ul>
+<li><strong>The CPU's instruction set.</strong> Intel and AMD chips speak x86_64; Apple Silicon, phones and the Raspberry Pi speak ARM64 (aarch64); a growing number of boards speak RISC-V. Machine code for one is gibberish to another.</li>
+<li><strong>The operating system.</strong> Windows, Linux and macOS package programs differently (<code>.exe</code> PE files, ELF files, Mach-O files) and offer different system calls.</li>
+<li><strong>The C library.</strong> Quill's runtime uses a few C functions (printing, memory, threads). Linux has glibc and musl, Windows has MinGW's, macOS its own.</li>
+</ul>
+<p>Here's the good news: <strong>Quill's LLVM IR is the same for every target.</strong> Only the last step, turning IR into machine code and linking it, changes. LLVM already knows how to generate code for every CPU above.</p>
+
+<h2>Target triples</h2>
+<p>A target is named by a <dfn>triple</dfn>: <code>cpu-os-environment</code>.</p>
+<table>
+<tr><th>Triple</th><th>Runs on</th></tr>
+<tr><td><code>x86_64-linux-gnu</code></td><td>Linux on Intel/AMD, with glibc</td></tr>
+<tr><td><code>x86_64-linux-musl</code></td><td>Linux on Intel/AMD, statically linked: one file that runs on any distribution</td></tr>
+<tr><td><code>aarch64-linux-gnu</code></td><td>Linux on ARM64: Raspberry Pi 4/5, AWS Graviton</td></tr>
+<tr><td><code>riscv64-linux-musl</code></td><td>Linux on RISC-V</td></tr>
+<tr><td><code>x86_64-windows-gnu</code></td><td>Windows on Intel/AMD</td></tr>
+<tr><td><code>aarch64-windows-gnu</code></td><td>Windows on ARM</td></tr>
+<tr><td><code>x86_64-apple-macos11</code></td><td>Intel Macs</td></tr>
+<tr><td><code>x86_64-bare</code></td><td>no operating system at all: a kernel (next lesson)</td></tr>
+</table>
+
+<h2>The easy way: zig</h2>
+<p>Linking for another OS needs that OS's C library. The simplest way to get all of them is <a href="https://ziglang.org">zig</a>, a compiler that ships C libraries for Linux, Windows and macOS. If zig is installed, Quill uses it automatically for other operating systems:</p>
+<textarea class="code" data-lang="sh">
+brew install zig                 # macOS
+winget install zig.zig           # Windows
+# Linux: download from ziglang.org, or use your package manager
+</textarea>
+<p>Then:</p>
+<textarea class="code" data-lang="sh">
+$ quill build game.ql --target x86_64-windows-gnu -o game
+built game.exe for x86_64-windows-gnu
+$ file game.exe
+game.exe: PE32+ executable (console) x86-64, for MS Windows
+
+$ quill build game.ql --target aarch64-linux-musl -o game-arm
+built game-arm for aarch64-linux-musl
+$ file game-arm
+game-arm: ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked
+</textarea>
+<p>Those were built on a Mac. <code>file</code> is a handy command that reads a file's header and says what it is, which is the quickest way to check a cross build.</p>
+
+<h3>Without zig</h3>
+<p>clang can cross compile too, but you have to supply the target's C library as a <dfn>sysroot</dfn>, a copy of its system files:</p>
+<textarea class="code" data-lang="sh">
+sudo apt install gcc-aarch64-linux-gnu         # Debian/Ubuntu: ARM64 libraries
+quill build app.ql --target aarch64-linux-gnu --sysroot /usr/aarch64-linux-gnu
+</textarea>
+<p>You can also pick the compiler driver yourself with <code>--cc</code>, or set the <code>QUILL_CC</code> environment variable once.</p>
+
+<div class="quiz"><p>You want one Linux file that runs on Ubuntu, Fedora and Alpine without worrying about which C library they have. Which target?</p>
+<button>x86_64-linux-gnu</button><button data-correct>x86_64-linux-musl</button><button>x86_64-windows-gnu</button>
+<p class="why">musl targets are linked statically, so the C library is inside the program itself.</p></div>
+
+<h2>Writing portable programs</h2>
+<p>Most Quill code is portable automatically: <code>int</code> is always 64 bits, strings are always UTF-8, and <code>std.console</code> sets up colours on Windows for you. A few things still vary:</p>
+<ul>
+<li><strong>Native code</strong>: C sources are compiled for the target too, but a library you <code>native link</code> must exist <em>for the target</em>. <code>long</code> is 32 bits on Windows and 64 on Linux and macOS.</li>
+<li><strong>Line endings</strong>: Windows text files end lines with <code>\r\n</code>. Use <code>trim()</code> on lines you read.</li>
+<li><strong>Testing</strong>: a build that compiles isn't a build that works. Run it on the real system, or an emulator, before you ship.</li>
+</ul>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        lines = ["hello\r", "world\r"]          # what reading a Windows file gives you
+        for line in lines:
+            print("[" + line.trim() + "]", line.length(), "bytes before trim,", line.trim().length(), "after")
+            print("equal to 'hello'?", line == "hello", "after trim:", line.trim() == "hello")
+</textarea>
+
+<h2>The rules</h2>
+<ul>
+<li><strong>64-bit targets only.</strong> Quill's object layout assumes 64-bit pointers. Supported CPUs: x86_64, aarch64, riscv64, powerpc64le, loongarch64 and s390x. A 32-bit triple is refused.</li>
+<li><code>--sanitize</code> needs the host's sanitizer runtime, so it can't be combined with <code>--target</code>. <code>--check</code> works on every target.</li>
+<li>Windows targets get <code>.exe</code> added automatically.</li>
+</ul>
+
+<h2>Shipping for everyone</h2>
+<p>A release script for a small tool might build every common platform at once:</p>
+<textarea class="code" data-lang="sh">
+for t in x86_64-linux-musl aarch64-linux-musl x86_64-windows-gnu aarch64-windows-gnu x86_64-apple-macos11; do
+  quill build src/main.ql --target $t -O2 -o dist/mytool-$t
+done
+quill build src/main.ql -O2 -o dist/mytool-arm64-macos      # the Mac you're on
+</textarea>
+<p>Attach those files to a GitHub release and anyone can download a program for their machine.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Building for <code>x86_64</code> when the user has an ARM machine (Apple Silicon, many Windows laptops, Raspberry Pi).</li>
+<li>Choosing <code>-gnu</code> for Linux and finding the server's glibc is too old. musl avoids it.</li>
+<li>Forgetting native libraries: <code>native link "z"</code> needs zlib built for the target.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Install zig and build the text adventure from project 3 for Windows and for Linux on ARM64. Use <code>file</code> to check each result.</p></li>
+<li><p>Which triple would you use for: (a) a Raspberry Pi 5 running Raspberry Pi OS; (b) a Windows laptop with a Snapdragon chip; (c) an old Intel Mac?</p>
+<details><summary>Show answer</summary><p>(a) <code>aarch64-linux-gnu</code> (or <code>aarch64-linux-musl</code> for a static build); (b) <code>aarch64-windows-gnu</code>; (c) <code>x86_64-apple-macos11</code>.</p></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What part of the build changes between targets?</summary><p>Only the back end: code generation for the CPU, the C library and the linker. The IR is the same.</p></details>
+<details><summary>Why is zig the easy route?</summary><p>It ships C libraries for Linux, Windows and macOS, so nothing else needs installing.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>quill build file.ql --target TRIPLE</code> builds for another CPU and OS.</li>
+<li>Triples name CPU, OS and environment; musl gives static Linux binaries.</li>
+<li>zig makes cross linking work out of the box; clang needs a sysroot.</li>
+<li>64-bit targets only; test the result on the real platform.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

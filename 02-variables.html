@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Values, variables and types</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="02-variables">
+<main><article>
+<h1>Values, variables and types</h1>
+<p class="lede">Programs work with values: numbers, pieces of text, true or false. To remember a value and use it later, you give it a name. That named box is a variable. In this lesson you'll create variables, change them, and meet Quill's four basic types.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Create variables and change their values.</li>
+<li>Learn the four basic types: <code>int</code>, <code>float</code>, <code>str</code> and <code>bool</code>.</li>
+<li>Write types yourself, or let Quill work them out.</li>
+<li>Convert between types with <code>int()</code>, <code>float()</code> and <code>str()</code>.</li>
+<li>Understand why Quill refuses to mix types by accident.</li>
+</ul><p class="time">About 40 minutes.</p></section>
+
+<h2>Making a variable</h2>
+<p>A <dfn>variable</dfn> is a name for a value. You create one with <code>=</code>, which means “store the value on the right under the name on the left”:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        age = 12
+        name = "Sam"
+        print(name, "is", age)
+</textarea>
+<p>Now whenever you write <code>age</code>, Quill uses the value stored in it. Names can contain letters, digits and underscores, but can't start with a digit. The usual style in Quill is <dfn>camelCase</dfn> for multi-word names: <code>highScore</code>, <code>firstName</code>.</p>
+<div class="callout analogy"><span class="label">Analogy</span>
+<p>Think of a variable as a labelled box. <code>age = 12</code> puts 12 in a box labelled <code>age</code>. Reading <code>age</code> looks in the box. Assigning again throws away what was there and puts in the new value.</p></div>
+
+<h2>Changing a variable</h2>
+<p>Assign to the same name again to replace its value:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        score = 0
+        print("start:", score)
+        score = 10
+        print("after first level:", score)
+        score = score + 5
+        print("after the bonus:", score)
+</textarea>
+<p>The line <code>score = score + 5</code> looks odd if you read <code>=</code> as “equals”. Read it as “becomes”: work out the right side first (the old score, plus 5), then store the result back in <code>score</code>.</p>
+<p>Because updating a variable from its own value is so common, there are shortcuts:</p>
+<table>
+<tr><th>Shortcut</th><th>Means</th></tr>
+<tr><td><code>x += 5</code></td><td><code>x = x + 5</code></td></tr>
+<tr><td><code>x -= 2</code></td><td><code>x = x - 2</code></td></tr>
+<tr><td><code>x *= 3</code></td><td><code>x = x * 3</code></td></tr>
+<tr><td><code>x /= 2</code></td><td><code>x = x / 2</code></td></tr>
+<tr><td><code>x %= 4</code></td><td><code>x = x % 4</code></td></tr>
+</table>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        coins = 10
+        coins += 5     # found some
+        coins -= 3     # bought a snack
+        coins *= 2     # double-coin bonus
+        print(coins)
+</textarea>
+<div class="quiz"><p>What does this print? <code>x = 4</code>, then <code>x += x</code>, then <code>print(x)</code></p>
+<button>4</button><button data-correct>8</button><button>16</button>
+<p class="why"><code>x += x</code> means <code>x = x + x</code>, which is <code>4 + 4</code>, so <code>x</code> becomes 8.</p></div>
+
+<h2>Types</h2>
+<p>Every value in Quill has a <dfn>type</dfn>, which says what kind of value it is and what you can do with it. You can add two numbers, but what would it mean to multiply two names? The four basic types are:</p>
+<table>
+<tr><th>Type</th><th>Holds</th><th>Examples</th></tr>
+<tr><td><code>int</code></td><td>whole numbers (integers), positive or negative</td><td><code>0</code>, <code>42</code>, <code>-7</code></td></tr>
+<tr><td><code>float</code></td><td>numbers with a decimal point</td><td><code>3.14</code>, <code>-0.5</code>, <code>2.0</code></td></tr>
+<tr><td><code>str</code></td><td>text (a string of characters)</td><td><code>"hi"</code>, <code>""</code>, <code>"42"</code></td></tr>
+<tr><td><code>bool</code></td><td>a truth value: just two possibilities</td><td><code>true</code>, <code>false</code></td></tr>
+</table>
+<p>Watch the difference between <code>42</code> and <code>"42"</code>. The first is a number you can do maths with. The second is text that happens to contain the characters 4 and 2.</p>
+
+<h3>Writing the type yourself</h3>
+<p>When you wrote <code>age = 12</code>, Quill saw a whole number and decided <code>age</code> is an <code>int</code>. That's called <dfn>type inference</dfn>. You can also write the type explicitly, with a colon after the name:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        lives: int = 3
+        speed: float = 2.5
+        player: str = "Robin"
+        ready: bool = true
+        print(player, lives, speed, ready)
+</textarea>
+<p>Both styles create exactly the same variables. Writing the type makes your intention clear to readers, and lets the compiler check you. For example, writing <code>speed: float = 2</code> stores <code>2.0</code>, because a whole number is allowed to become a float.</p>
+<p>You can also declare a variable with a type and no value. It starts out “empty”: <code>0</code> for numbers, <code>false</code> for <code>bool</code>, and <code>null</code> (“no string at all”) for <code>str</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        count: int
+        total: float
+        done: bool
+        label: str
+        print(count, total, done, label)
+</textarea>
+
+<h3>A variable keeps its type</h3>
+<p>Once a variable has a type, it keeps it. You can change the value, but not to a value of a different type. This is what <dfn>statically typed</dfn> means: types are fixed when the program is compiled.</p>
+<textarea class="code" data-lang="quill" data-run data-expect="error">
+class Main:
+    static def main():
+        age = 12
+        age = "twelve"
+        print(age)
+</textarea>
+<p>The compiler stops before running anything. That might feel strict, but it's protecting you. In a big program, a variable that's sometimes a number and sometimes text is a classic source of bugs. Quill catches the mistake the moment you make it, with the line number.</p>
+
+<h2>Converting between types</h2>
+<p>Quill never quietly turns one type into another. The one exception is that an <code>int</code> may become a <code>float</code>, because no information is lost. Otherwise you convert explicitly:</p>
+<table>
+<tr><th>Call</th><th>Does</th><th>Example</th></tr>
+<tr><td><code>str(x)</code></td><td>turns a number or bool into text</td><td><code>str(42)</code> is <code>"42"</code></td></tr>
+<tr><td><code>int(x)</code></td><td>turns a float into an int by chopping off the fractional part</td><td><code>int(3.9)</code> is <code>3</code></td></tr>
+<tr><td><code>float(x)</code></td><td>turns an int into a float</td><td><code>float(3)</code> is <code>3.0</code></td></tr>
+<tr><td><code>s.toInt()</code>, <code>s.toFloat()</code></td><td>read a number from text</td><td><code>"42".toInt()</code> is <code>42</code></td></tr>
+</table>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        points = 7
+        message = "You scored " + str(points) + " points"
+        print(message)
+
+        price = 4.99
+        print("whole pounds:", int(price))
+
+        typed = "21"
+        print("next year you'll be", typed.toInt() + 1)
+</textarea>
+<p>The <code>+</code> between strings joins them together (you'll do much more with strings in Lesson 4). Joining a string and a number with <code>+</code> is an error, so you convert the number with <code>str</code> first. Try removing the <code>str( )</code> around <code>points</code> to see the message.</p>
+<div class="callout tip"><span class="label">print already converts</span>
+<p>When you just want to show values, you don't need <code>str</code>: <code>print("You scored", points)</code> prints numbers directly and adds the spaces. Use <code>str</code> and <code>+</code> when you're building up a string to keep.</p></div>
+
+<h2>Scope: where a variable lives</h2>
+<p>A variable exists from the line that creates it to the end of the block it's in. That region is its <dfn>scope</dfn>. You'll see this matter when you meet <code>if</code> and loops. Quill also has a rule that's stricter than many languages: you can't create a second variable with a name that's already in use, even in an inner block.</p>
+<textarea class="code" data-lang="quill" data-run data-expect="error">
+class Main:
+    static def main():
+        total = 10
+        total: int = 20
+</textarea>
+<p>The fix is to just assign, <code>total = 20</code>, without the type, which updates the existing variable. This rule means a name always refers to one thing in a method, which makes code easier to follow.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li><strong>Using a variable before creating it.</strong> Quill reads top to bottom: <code>print(x)</code> on a line before <code>x = 1</code> is an “undefined variable” error.</li>
+<li><strong>Spelling a name differently.</strong> <code>score</code> and <code>Score</code> are different names.</li>
+<li><strong>Quoting a variable.</strong> <code>print("name")</code> prints the word <em>name</em>; <code>print(name)</code> prints what's stored in it.</li>
+</ul></div>
+
+<div class="quiz"><p>Which line is an error?</p>
+<button>x: float = 3</button><button data-correct>y: int = 2.5</button><button>z = str(10)</button>
+<p class="why">An <code>int</code> can become a <code>float</code> safely (3 becomes 3.0), but a <code>float</code> can't silently become an <code>int</code>, because the .5 would be lost. Write <code>int(2.5)</code> if you really mean it.</p></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Create variables for a book's title (a string), its number of pages (an int) and its price (a float). Print them on one line.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        title = "The Hobbit"
+        pages = 310
+        price = 8.99
+        print(title, pages, price)
+</textarea></details></li>
+<li><p>Start a variable <code>steps</code> at 0. Add 2500 three times using <code>+=</code>, then print <code>Steps today: 7500</code> by building a single string with <code>+</code> and <code>str</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        steps = 0
+        steps += 2500
+        steps += 2500
+        steps += 2500
+        print("Steps today: " + str(steps))
+</textarea></details></li>
+<li><p>The string <code>"17"</code> is someone's age as typed into a form. Convert it to a number and print how old they'll be in 10 years.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        typed = "17"
+        age = typed.toInt()
+        print("In 10 years:", age + 10)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does <code>x = x + 1</code> do?</summary><p>It works out <code>x + 1</code> using the current value, then stores the result back in <code>x</code>. In short, it increases <code>x</code> by one. <code>x += 1</code> does the same.</p></details>
+<details><summary>What are Quill's four basic types?</summary><p><code>int</code> (whole numbers), <code>float</code> (decimals), <code>str</code> (text) and <code>bool</code> (<code>true</code>/<code>false</code>).</p></details>
+<details><summary>Why can't you write <code>"Score: " + 10</code>?</summary><p><code>+</code> can't join text and a number. Convert first: <code>"Score: " + str(10)</code>.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>name = value</code> creates or updates a variable. <code>+=</code>, <code>-=</code> and friends update it from its own value.</li>
+<li>Every value has a type: <code>int</code>, <code>float</code>, <code>str</code> or <code>bool</code>. Write it as <code>name: type = value</code>, or let Quill infer it.</li>
+<li>A variable keeps its type. Convert with <code>str()</code>, <code>int()</code>, <code>float()</code>, <code>toInt()</code> and <code>toFloat()</code>.</li>
+<li>Each name can be created once per method; after that, just assign to it.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

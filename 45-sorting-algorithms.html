@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sorting algorithms from scratch</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="45-sorting-algorithms">
+<main><article>
+<h1>Sorting algorithms from scratch</h1>
+<p class="lede">You've been calling <code>xs.sort()</code> since lesson 15. Now you'll write sorting algorithms yourself, from the simple ones you'd invent on your own to the clever ones that make <code>sort()</code> fast. Along the way you'll meet divide and conquer, one of the most powerful ideas in computer science.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Write selection sort and insertion sort, and understand why they're O(n²).</li>
+<li>Write merge sort and quicksort, both O(n log n).</li>
+<li>Write counting sort, which beats O(n log n) for small integer ranges.</li>
+<li>Compare algorithms by counting comparisons, and understand stability.</li>
+</ul><p class="time">About 75 minutes.</p></section>
+
+<h2>Selection sort</h2>
+<p>Find the smallest item and swap it to the front. Find the smallest of the rest and swap it to position 1. Repeat. Simple, and always about n²/2 comparisons.</p>
+<textarea class="code" data-lang="quill" data-module="sorts.ql">
+class Counter:
+    compares: int
+
+class Sorts:
+    static def swap(xs: List[int], i: int, j: int):
+        t = xs[i]
+        xs[i] = xs[j]
+        xs[j] = t
+
+    static def selection(xs: List[int], c: Counter):
+        n = xs.size()
+        for i in range(n):
+            smallest = i
+            for j in range(i + 1, n):
+                c.compares += 1
+                if xs[j] < xs[smallest]:
+                    smallest = j
+            Sorts.swap(xs, i, smallest)
+
+    static def insertion(xs: List[int], c: Counter):
+        for i in range(1, xs.size()):
+            x = xs[i]
+            j = i - 1
+            while j >= 0:
+                c.compares += 1
+                if xs[j] <= x:
+                    break
+                xs[j + 1] = xs[j]           # shift bigger items right
+                j -= 1
+            xs[j + 1] = x
+
+    static def mergeSort(xs: List[int], c: Counter) -> List[int]:
+        if xs.size() <= 1:
+            return xs
+        mid = xs.size() / 2
+        left = new List[int]()
+        right = new List[int]()
+        for i in range(xs.size()):
+            if i < mid:
+                left.add(xs[i])
+            else:
+                right.add(xs[i])
+        return Sorts.merge(Sorts.mergeSort(left, c), Sorts.mergeSort(right, c), c)
+
+    static def merge(a: List[int], b: List[int], c: Counter) -> List[int]:
+        out = new List[int]()
+        i = 0
+        j = 0
+        while i < a.size() and j < b.size():
+            c.compares += 1
+            if a[i] <= b[j]:                # <= keeps equal items in order: stable
+                out.add(a[i])
+                i += 1
+            else:
+                out.add(b[j])
+                j += 1
+        while i < a.size():
+            out.add(a[i])
+            i += 1
+        while j < b.size():
+            out.add(b[j])
+            j += 1
+        return out
+
+    static def quick(xs: List[int], lo: int, hi: int, c: Counter):
+        if lo >= hi:
+            return
+        Sorts.swap(xs, (lo + hi) / 2, hi)    # use the middle item as the pivot
+        pivot = xs[hi]
+        p = lo
+        for i in range(lo, hi):
+            c.compares += 1
+            if xs[i] < pivot:
+                Sorts.swap(xs, i, p)
+                p += 1
+        Sorts.swap(xs, p, hi)                # pivot goes to its final place
+        Sorts.quick(xs, lo, p - 1, c)
+        Sorts.quick(xs, p + 1, hi, c)
+
+    static def show(xs: List[int]) -> str:
+        parts = new List[str]()
+        for x in xs:
+            parts.add(str(x))
+        return " ".join(parts)
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring sorts
+
+class Main:
+    static def main():
+        xs = [29, 10, 14, 37, 13, 5, 41, 2]
+        c = new Counter()
+        Sorts.selection(xs, c)
+        print(Sorts.show(xs), " -", c.compares, "comparisons")
+</textarea>
+
+<h2>Insertion sort</h2>
+<p>Take items one by one and insert each into its place among the already-sorted ones before it, shifting bigger items right. It's how most people sort a hand of cards. It's O(n²) in the worst case but O(n) on data that's already nearly sorted, which makes it genuinely useful. Real sort functions use it for small pieces.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring sorts
+
+class Main:
+    static def main():
+        random = [29, 10, 14, 37, 13, 5, 41, 2]
+        nearly = [2, 5, 10, 13, 14, 29, 41, 37]
+        a = new Counter()
+        b = new Counter()
+        Sorts.insertion(random, a)
+        Sorts.insertion(nearly, b)
+        print("random:       ", Sorts.show(random), "-", a.compares, "comparisons")
+        print("nearly sorted:", Sorts.show(nearly), "-", b.compares, "comparisons")
+</textarea>
+
+<h2>Merge sort: divide and conquer</h2>
+<p>Split the list in half. Sort each half (recursively). Merge the two sorted halves by repeatedly taking the smaller front item. A list of one item is already sorted, which is the base case.</p>
+<pre>        [29 10 14 37 13  5 41  2]
+         split ↙            ↘
+   [29 10 14 37]        [13  5 41  2]
+      ↓ sort                ↓ sort
+   [10 14 29 37]        [ 2  5 13 41]
+         merge ↘            ↙
+        [ 2  5 10 13 14 29 37 41]</pre>
+<p>Why O(n log n)? There are log n levels of splitting, and merging all the pieces at each level takes n steps.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring sorts
+
+class Main:
+    static def main():
+        c = new Counter()
+        ys = Sorts.mergeSort([29, 10, 14, 37, 13, 5, 41, 2], c)
+        print(Sorts.show(ys), " -", c.compares, "comparisons")
+</textarea>
+<p>Merge sort is <dfn>stable</dfn>: equal items keep their original order (thanks to <code>&lt;=</code> in <code>merge</code>). That matters when you sort by one field after another, say by name, then by grade. Quill's <code>sort()</code> is stable too. The cost is O(n) extra memory for the merged lists.</p>
+
+<h2>Quicksort</h2>
+<p>Pick a <dfn>pivot</dfn>. Rearrange so everything smaller is on its left and everything larger on its right. The pivot is now in its final place. Recursively sort the two sides. It sorts in place, with no extra lists.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring sorts
+
+class Main:
+    static def main():
+        xs = [29, 10, 14, 37, 13, 5, 41, 2]
+        c = new Counter()
+        Sorts.quick(xs, 0, xs.size() - 1, c)
+        print(Sorts.show(xs), " -", c.compares, "comparisons")
+</textarea>
+<p>Quicksort is O(n log n) on average and very fast in practice. But a bad pivot choice can make it O(n²): always picking the first item on an already sorted list splits off just one item each time. Picking the middle (as here), a random item, or the median of three avoids that on common inputs.</p>
+
+<div class="quiz"><p>Which of these sorts is stable as written here?</p>
+<button>Quicksort</button><button>Selection sort</button><button data-correct>Merge sort</button>
+<p class="why">Merge sort takes from the left list on ties, so equal items keep their order. Quicksort's and selection sort's swaps can jump an item past an equal one.</p></div>
+
+<h2>The race</h2>
+<p>Let's count comparisons for each algorithm as n grows:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring sorts
+bring std.random
+
+class Main:
+    static def randomList(n: int, seed: int) -> List[int]:
+        r = new Random(seed)
+        xs = new List[int]()
+        for i in range(n):
+            xs.add(r.nextInt(100000))
+        return xs
+
+    static def main():
+        for n in [100, 500, 2000]:
+            a = new Counter()
+            b = new Counter()
+            m = new Counter()
+            q = new Counter()
+            Sorts.selection(Main.randomList(n, 1), a)
+            Sorts.insertion(Main.randomList(n, 1), b)
+            sorted = Sorts.mergeSort(Main.randomList(n, 1), m)
+            qs = Main.randomList(n, 1)
+            Sorts.quick(qs, 0, n - 1, q)
+            print("n =", str(n).padRight(5, " "), "selection", str(a.compares).padRight(8, " "), "insertion", str(b.compares).padRight(8, " "), "merge", str(m.compares).padRight(6, " "), "quick", q.compares, sorted.isSorted() and qs.isSorted())
+</textarea>
+<p>At 2000 items the O(n²) algorithms do millions of comparisons; the O(n log n) ones do tens of thousands. Multiply n by 4 again and the gap grows another fourfold.</p>
+
+<h2>Counting sort: beating n log n</h2>
+<p>Any sort that works only by comparing items needs about n log n comparisons; that's a proven lower bound. But if you know the values are small integers, you don't have to compare at all. Count how many of each value there are, then write them out in order: O(n + k) for values from 0 to k.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def countingSort(xs: List[int], maxValue: int) -> List[int]:
+        counts = new Array[int](maxValue + 1)
+        for x in xs:
+            counts[x] += 1
+        out = new List[int]()
+        for v in range(maxValue + 1):
+            for k in range(counts[v]):
+                out.add(v)
+        return out
+
+    static def main():
+        ages = [34, 12, 67, 12, 45, 34, 99, 0, 23, 12]
+        parts = new List[str]()
+        for a in Main.countingSort(ages, 120):
+            parts.add(str(a))
+        print(" ".join(parts))
+</textarea>
+<p>Exam marks out of 100, ages, pixel brightness 0–255: counting sort is perfect. For values spread over a huge range (like arbitrary 64-bit ints), the counts array would be enormous, and <dfn>radix sort</dfn> (counting sort applied digit by digit) is the answer.</p>
+
+<h2>Summary</h2>
+<table>
+<tr><th>Algorithm</th><th>Average</th><th>Worst</th><th>Extra memory</th><th>Stable</th><th>Good for</th></tr>
+<tr><td>Selection</td><td>O(n²)</td><td>O(n²)</td><td>O(1)</td><td>no</td><td>teaching; fewest swaps</td></tr>
+<tr><td>Insertion</td><td>O(n²)</td><td>O(n²)</td><td>O(1)</td><td>yes</td><td>small or nearly sorted data</td></tr>
+<tr><td>Merge</td><td>O(n log n)</td><td>O(n log n)</td><td>O(n)</td><td>yes</td><td>guaranteed speed, stability</td></tr>
+<tr><td>Quick</td><td>O(n log n)</td><td>O(n²)</td><td>O(log n)</td><td>no</td><td>fast in place on average</td></tr>
+<tr><td>Heap (lesson 41)</td><td>O(n log n)</td><td>O(n log n)</td><td>O(1) in place</td><td>no</td><td>guaranteed, no extra memory</td></tr>
+<tr><td>Counting</td><td>O(n + k)</td><td>O(n + k)</td><td>O(k)</td><td>yes*</td><td>small integer ranges</td></tr>
+</table>
+<p>Quill's built-in <code>sort()</code> is a stable merge sort, the same choice Python and Java make for objects. In real code, use it. Writing your own is for understanding, and for the rare case where you know something special about your data.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Off-by-one errors in partitioning: draw the indexes on paper.</li>
+<li>Forgetting the leftovers after the main merge loop.</li>
+<li>Using an unstable sort when sorting by several keys in turn.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write bubble sort (repeatedly swap adjacent items that are out of order) with an early exit when a pass makes no swaps.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring sorts
+
+class Main:
+    static def bubble(xs: List[int]):
+        n = xs.size()
+        swapped = true
+        while swapped:
+            swapped = false
+            for i in range(1, n):
+                if xs[i - 1] > xs[i]:
+                    Sorts.swap(xs, i - 1, i)
+                    swapped = true
+            n -= 1
+
+    static def main():
+        xs = [5, 1, 4, 2, 8]
+        Main.bubble(xs)
+        print(Sorts.show(xs))
+</textarea></details></li>
+<li><p>Sort a list of <code>Student</code> objects by grade (descending), keeping students with the same grade in alphabetical order. Sort by name with Quill's stable <code>sort()</code> first, then do a second, stable pass that groups by grade.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class ByName:
+    name: str
+    grade: int
+    def init(self, n: str, g: int):
+        self.name = n
+        self.grade = g
+    def compareTo(self, o: ByName) -> int:
+        if self.name < o.name:
+            return -1
+        if self.name > o.name:
+            return 1
+        return 0
+
+class Main:
+    static def main():
+        xs = [new ByName("di", 80), new ByName("ann", 90), new ByName("cy", 80), new ByName("bo", 90)]
+        xs.sort()                         # by name first
+        byGrade = new List[ByName]()      # then a stable pass by grade, high to low
+        for g in [100, 90, 80, 70]:
+            for s in xs:
+                if s.grade == g:
+                    byGrade.add(s)
+        for s in byGrade:
+            print(s.grade, s.name)
+</textarea>
+<p>Sorting by the secondary key first, then stably by the primary key, gives the combined order.</p></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why is merge sort O(n log n)?</summary><p>log n levels of halving, with O(n) merging work per level.</p></details>
+<details><summary>What makes quicksort O(n²) in the worst case?</summary><p>Pivots that split off only one item each time, e.g. always the first item of sorted data.</p></details>
+<details><summary>How can counting sort beat O(n log n)?</summary><p>It doesn't compare items; it uses the values as array indexes, which only works for small integer ranges.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Selection and insertion sort are O(n²); insertion is fast on nearly sorted data.</li>
+<li>Merge sort and quicksort use divide and conquer for O(n log n).</li>
+<li>Stability keeps equal items in order; merge sort and Quill's <code>sort()</code> are stable.</li>
+<li>Counting sort is O(n + k) for small integer values.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

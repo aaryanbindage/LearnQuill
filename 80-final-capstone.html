@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Final capstone</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="80-final-capstone">
+<main><article>
+<h1>Final capstone</h1>
+<p class="lede">Everything comes together here. You'll design, build, test, measure and ship one substantial program in Quill, then defend it like an engineer. When you finish, you won't just have completed a course: you'll have a piece of work that shows what you can do, and the habits to build the next one.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Choose and scope a substantial project.</li>
+<li>Start from a walking skeleton and grow it in tested steps.</li>
+<li>Meet professional requirements: structure, tests, performance evidence, documentation.</li>
+<li>Present and defend your design decisions.</li>
+</ul><p class="time">4–8 weeks of part-time work.</p></section>
+
+<h2>The brief</h2>
+<p>Build a program of about 2,000–5,000 lines of Quill that does something genuinely useful or fun. Choose one of these, or propose your own of similar scope:</p>
+<ul>
+<li><strong>A search engine for your files.</strong> Index a folder of text or Markdown files, answer queries with ranking (word counts, then TF-IDF), support phrases and prefixes, index in parallel with threads, and serve results as a website with <code>quill web</code>. The skeleton below is where this one starts.</li>
+<li><strong>A real scripting language.</strong> Grow lesson p6's Pip into a language with functions, closures, lists, maps, classes or records, a standard library, good error messages with line and column, a REPL, and a bytecode VM with benchmarks against your tree-walker.</li>
+<li><strong>A roguelike game.</strong> Procedural dungeons, field of view, monsters with state-machine AI, items and inventory, saving and loading, a seed for reproducible runs, and a replay of any game from its input log.</li>
+<li><strong>A database.</strong> A key-value or small SQL store with a query parser, an index (B-tree or hash), a write-ahead log so a crash never loses committed data, and a concurrent client test.</li>
+<li><strong>A desktop app.</strong> A notes, budgeting or flashcard app built with <code>quill web app</code>, with a layered core, an import/export format with a parser, undo/redo, and search.</li>
+</ul>
+
+<h2>Start with a walking skeleton</h2>
+<p>Don't design everything up front. Build the thinnest possible version that works <em>end to end</em> on day one: input in, a real result out, every layer present even if tiny. Then grow it one tested feature at a time, keeping it working at every step. Here's the skeleton for the search engine: an inverted index (each word maps to the documents containing it and how often), AND queries, and ranking by count. Try your own queries in the Input box.</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="tokens\ntree\nparser tokens\nTREE heap\nquill">
+bring std.console
+
+class Index:                                   # domain: words → which documents, how often
+    private postings: Map[str, Map[int, int]]
+    private titles: List[str]
+
+    def init(self):
+        self.postings = new Map[str, Map[int, int]]()
+        self.titles = new List[str]()
+
+    def add(self, title: str, text: str) -&gt; int:
+        id = self.titles.size()
+        self.titles.add(title)
+        for w in Index.words(text):
+            if not self.postings.has(w):
+                self.postings[w] = new Map[int, int]()
+            m = self.postings[w]
+            if m.has(id):
+                m[id] = m[id] + 1
+            else:
+                m[id] = 1
+        return id
+
+    def search(self, query: str) -&gt; List[str]:   # every word must appear; rank by total count
+        terms = Index.words(query)
+        scores = new Map[int, int]()
+        if terms.isEmpty():
+            return new List[str]()
+        first = true
+        for t in terms:
+            if not self.postings.has(t):
+                return new List[str]()
+            m = self.postings[t]
+            next = new Map[int, int]()
+            for id in m.keys():
+                if first:
+                    next[id] = m[id]
+                elif scores.has(id):
+                    next[id] = scores[id] + m[id]
+            scores = next
+            first = false
+        ids = scores.keys()
+        ids.sort()                                 # stable order, then rank by score (insertion sort)
+        for i in range(1, ids.size()):
+            j = i
+            while j &gt; 0 and scores[ids[j]] &gt; scores[ids[j - 1]]:
+                tmp = ids[j]
+                ids[j] = ids[j - 1]
+                ids[j - 1] = tmp
+                j -= 1
+        out = new List[str]()
+        for id in ids:
+            out.add(self.titles[id] + &quot; (&quot; + str(scores[id]) + &quot;)&quot;)
+        return out
+
+    static def words(text: str) -&gt; List[str]:
+        out = new List[str]()
+        cur = &quot;&quot;
+        t = text.lower() + &quot; &quot;
+        for i in range(t.length()):
+            c = t.charAt(i)
+            if (c &gt;= &quot;a&quot; and c &lt;= &quot;z&quot;) or (c &gt;= &quot;0&quot; and c &lt;= &quot;9&quot;):
+                cur += c
+            elif cur.length() &gt; 0:
+                out.add(cur)
+                cur = &quot;&quot;
+        return out
+
+class Main:
+    static def main():
+        ix = new Index()
+        ix.add(&quot;Lexers&quot;, &quot;A lexer turns text into tokens. Tokens feed the parser.&quot;)
+        ix.add(&quot;Parsers&quot;, &quot;The parser builds a tree from tokens, by recursive descent.&quot;)
+        ix.add(&quot;Heaps&quot;, &quot;A heap is a tree that keeps the smallest item on top.&quot;)
+        line = Console.readLine()
+        while line != null:
+            hits = ix.search(line)
+            if hits.isEmpty():
+                print(line + &quot;: no results&quot;)
+            else:
+                print(line + &quot;: &quot; + &quot;, &quot;.join(hits))
+            line = Console.readLine()
+</textarea>
+<p>From here, the next steps might be: move <code>Index</code> into its own module with tests; read documents from files; TF-IDF scoring, so common words count less; phrase queries (store word positions in the postings); index in parallel with lesson 76's chunked workers, merging per-thread indexes at the end; benchmark indexing 10,000 documents and profile it; and finally a website front end with lesson 72, without changing the index at all.</p>
+
+<div class="quiz"><p>Why build a walking skeleton before the features?</p>
+<button>It's faster to write</button><button data-correct>It proves the whole path works early, so every later step is a small change to a working program</button><button>It avoids writing tests</button>
+<p class="why">Integration problems (I/O, structure, build, deployment) surface on day one, not in the last week, and you always have something that runs.</p></div>
+
+<h2>Requirements</h2>
+<h3>Design</h3>
+<ul>
+<li>A one-page brief: who it's for, what problem it solves, 6+ user stories with acceptance criteria, and explicit non-goals.</li>
+<li>Layers with one-way dependencies and a thin <code>main</code> (lesson 74). Infrastructure (files, network, console) behind interfaces.</li>
+<li>At least one place where you used a pattern from lessons 51–58 <em>because it solved a real problem</em>, explained in your design doc.</li>
+<li>A documented error strategy: what's an exception, what's a result value, what the user sees (lesson 58).</li>
+</ul>
+<h3>Correctness</h3>
+<ul>
+<li>Unit tests for the domain; integration tests across layers using fakes; at least one property test (lesson 59). A test run exits non-zero on failure.</li>
+<li>Zero leaks under <code>--check</code> for the whole test suite, and clean runs under <code>--sanitize address</code> and, if you use threads, <code>--sanitize thread</code> (lesson 32).</li>
+<li>Robust input handling: bad input produces a clear message, never a crash.</li>
+</ul>
+<h3>Performance</h3>
+<ul>
+<li>A stated performance goal (for example, “index 10,000 documents in under 2 seconds”).</li>
+<li>A benchmark with a reproducible input, reported as the best of 5 (lesson 75).</li>
+<li>Before-and-after evidence for at least two optimisations, with a profile showing why you chose them.</li>
+<li>If you use threads: a speed-up table for 1, 2, 4 and 8 threads, with an explanation of where it stops scaling (lesson 76).</li>
+</ul>
+<h3>Delivery</h3>
+<ul>
+<li>A repository with a clean history of small commits, a README (what, install, example, license), a CHANGELOG and a <code>docs/design.md</code>.</li>
+<li>CI running the tests and memory checks on every push, on at least two operating systems.</li>
+<li>A release: a version tag and built executables for your platform (lesson 34 for others).</li>
+</ul>
+<h3>Stretch goals (pick two for distinction)</h3>
+<ul>
+<li>A second front end (website or desktop app) sharing the same core.</li>
+<li>Native bindings to a C library (lesson 33) used for something real.</li>
+<li>A fix or feature contributed to Quill itself, its standard library, or another open-source project (lesson 78).</li>
+<li>Fuzzing: feed random input to your parser for an hour, and fix everything it finds.</li>
+<li>Crash safety: kill the program at random moments and prove no data is lost.</li>
+</ul>
+
+<h2>A suggested plan</h2>
+<table>
+<tr><th>Week</th><th>Focus</th><th>Done when</th></tr>
+<tr><td>1</td><td>Brief and skeleton</td><td>Brief written; walking skeleton runs end to end; repository, tests and CI exist</td></tr>
+<tr><td>2–3</td><td>Core features</td><td>Main user stories work, each with tests; design doc started</td></tr>
+<tr><td>4</td><td>Hard part</td><td>The technically hardest feature (VM, concurrency, crash safety…) works and is tested</td></tr>
+<tr><td>5</td><td>Performance</td><td>Benchmarks, profiles, two measured optimisations</td></tr>
+<tr><td>6</td><td>Hardening</td><td>Bad-input testing or fuzzing, memory checks clean, error messages reviewed</td></tr>
+<tr><td>7–8</td><td>Polish and reflect</td><td>README, release, demo, retrospective</td></tr>
+</table>
+<div class="callout warn"><span class="label">Scope</span><p>Almost every capstone is planned too big. Cut features, not quality: a small program that's well tested, measured and documented beats a large one that half works. Write your non-goals down early and protect them.</p></div>
+
+<h2>Evaluation rubric (100 points)</h2>
+<table>
+<tr><th>Area</th><th>Points</th><th>Mastery looks like</th></tr>
+<tr><td>Problem and design</td><td>20</td><td>A clear user and problem; layers that make change easy; patterns used where they earn their place</td></tr>
+<tr><td>Code quality</td><td>20</td><td>Honest names, small functions, no duplication, small public surfaces, a newcomer can find their way</td></tr>
+<tr><td>Correctness</td><td>20</td><td>Tests at every layer, property tests, clean memory checks, graceful handling of bad input</td></tr>
+<tr><td>Performance</td><td>15</td><td>A stated goal, honest benchmarks, optimisations backed by profiles and measurements</td></tr>
+<tr><td>Delivery</td><td>15</td><td>CI, README that works, releases, clean commit history</td></tr>
+<tr><td>Reflection</td><td>10</td><td>An honest retrospective with evidence</td></tr>
+</table>
+<p>85+: portfolio-ready professional work. 70–84: solid; improve your weakest area and resubmit. Under 70: revisit the lessons behind your lowest scores.</p>
+
+<h2>Defend it</h2>
+<p>Present your project to a friend, mentor or community, or record yourself. Be ready to answer, with evidence:</p>
+<ol>
+<li>Walk me through the architecture. What did you consider and reject?</li>
+<li>Show me the slowest part, how you measured it, and what you did about it.</li>
+<li>What happens with bad input? Show me a test.</li>
+<li>How do you know there are no leaks or races?</li>
+<li>Make a small change live, run the tests, and explain what would have caught a mistake.</li>
+<li>If the input were 100 times bigger, what would break first?</li>
+<li>What are you least proud of, and how would you fix it?</li>
+</ol>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write your one-page brief today, including non-goals. Show it to someone and ask what's unclear.</p></li>
+<li><p>Build your walking skeleton: the thinnest end-to-end version, with one test and CI, in a single day.</p></li>
+<li><p>Extend the search skeleton above with phrase queries: store each word's positions, and match <code>"recursive descent"</code> only where the words are adjacent.</p></li>
+<li><p>After you finish, write the retrospective: what went well, what went wrong, what you'd do differently, and what you'd build next.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>When is the capstone done?</summary><p>When a stranger can read your README, install and use the program, and a senior engineer can open the repository and trust it: tests, measurements and documentation that back up every claim.</p></details>
+</section>
+
+<section class="recap"><h2>What you practised</h2><ul>
+<li>Scoping a real project and protecting its non-goals.</li>
+<li>Growing a walking skeleton in small, tested steps.</li>
+<li>Combining the course: data structures, design, testing, performance, concurrency and delivery.</li>
+<li>Explaining and defending engineering decisions with evidence.</li>
+</ul>
+<p>That's the end of the course, and the start of what comes next: ship the thing, read the next codebase, help someone else learn. That loop is mastery.</p></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

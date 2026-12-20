@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finding memory bugs with --check</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="32-check">
+<main><article>
+<h1>Finding memory bugs with --check</h1>
+<p class="lede">Quill's safety net catches most mistakes: null, bad indexes and bad casts all stop with a clear message. But three kinds of memory bug can still slip through: leaks from reference cycles, and the classic C bugs (overflows, double frees, use after free) in <code>bring unsafe</code> or native code. This lesson is about catching them before your users do.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Write leak tests with <code>heap_live()</code>.</li>
+<li>Run programs under Quill's built-in memory checker, <code>--check</code>.</li>
+<li>Use AddressSanitizer and ThreadSanitizer for unsafe and threaded code.</li>
+<li>Know which tool finds which bug.</li>
+</ul><p class="time">About 40 minutes.</p></section>
+
+<h2>Leak tests with heap_live</h2>
+<p>The simplest leak detector is a test: note <code>heap_live()</code>, do some work, let everything go, and check you're back where you started. Here's a tiny helper that does exactly that:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Node:
+    value: int
+    next: Node
+    prev: Node                 # oops: strong, both ways
+
+class LeakCheck:
+    static def report(name: str, before: int):
+        leaked = heap_live() - before
+        if leaked == 0:
+            print("ok   ", name)
+        else:
+            print("LEAK ", name, "-", leaked, "object(s)")
+
+class Main:
+    static def buildList(n: int):
+        head = new Node()
+        cur = head
+        for i in range(n):
+            nxt = new Node()
+            nxt.value = i
+            cur.next = nxt
+            nxt.prev = cur
+            cur = nxt
+
+    static def buildSingly(n: int):
+        head = new Node()
+        cur = head
+        for i in range(n):
+            nxt = new Node()
+            cur.next = nxt
+            cur = nxt
+
+    static def main():
+        b = heap_live()
+        Main.buildSingly(10)
+        LeakCheck.report("singly linked list", b)
+        b = heap_live()
+        Main.buildList(10)
+        LeakCheck.report("doubly linked list", b)
+</textarea>
+<p>The doubly linked list leaks all 11 nodes, because every pair points at each other. Change <code>prev: Node</code> to <code>prev: weak Node</code> and run it again.</p>
+<p>Put checks like this in your tests (lesson 59 builds a test framework) and leaks get caught the day they're introduced.</p>
+
+<h2>The built-in checker: --check</h2>
+<p>On your machine, add <code>--check</code> to <code>run</code> or <code>build</code>. Quill swaps in a checking memory allocator that watches every block, and reports problems when the program exits:</p>
+<textarea class="code" data-lang="sh">
+$ quill run leak.ql --check
+done
+quill check: 2 heap object(s) still alive at exit
+</textarea>
+<table>
+<tr><th>Message</th><th>Meaning</th></tr>
+<tr><td><code>heap object(s) still alive at exit</code></td><td>a leak, almost always a reference cycle</td></tr>
+<tr><td><code>double free</code></td><td>a block was freed twice</td></tr>
+<tr><td><code>use of freed memory</code></td><td>something used a block after it was freed</td></tr>
+<tr><td><code>heap buffer overflow</code></td><td>something wrote past the end of a block</td></tr>
+<tr><td><code>invalid free</code></td><td>a block's header was overwritten</td></tr>
+</table>
+<p>How does it work? Every block gets a known pattern, a <dfn>canary</dfn>, written just after it. When the block is freed, the canary is checked: if it changed, something wrote past the end. Freed blocks are filled with <code>0xDD</code> and never reused, so a later use of a freed block finds the poison.</p>
+<p><code>--check</code> works on every platform, including Windows and bare-metal kernels. It's slower and never reuses memory, so use it for testing, not for release builds.</p>
+
+<h2>Sanitizers: for unsafe and native code</h2>
+<p><code>--check</code> only sees Quill's own heap. Memory from <code>Mem.alloc</code> or C libraries is invisible to it. For that, use clang's <dfn>AddressSanitizer</dfn> (macOS and Linux):</p>
+<textarea class="code" data-lang="quill">
+bring unsafe
+
+class Main:
+    static def main():
+        p = Mem.alloc(8)
+        Mem.free(p)
+        Mem.free(p)          # a double free
+</textarea>
+<textarea class="code" data-lang="sh">
+$ quill run uaf.ql --sanitize address
+=================================================================
+==84276==ERROR: AddressSanitizer: attempting double-free on 0x602000000950 in thread T0:
+    #0 0x000104c994fc in free+0x74
+    #1 0x000104661c84 in main+0x70
+
+0x602000000950 is located 0 bytes inside of 8-byte region [0x602000000950,0x602000000958)
+freed by thread T0 here:
+    #0 0x000104c994fc in free+0x74
+    #1 0x000104661c60 in main+0x4c
+previously allocated by thread T0 here:
+    #0 0x000104c9940c in malloc+0x70
+</textarea>
+<p>Without the sanitizer, the same program simply crashed with a meaningless exit code. The sanitizer tells you what happened, where the block was allocated, and where it was first freed.</p>
+<p><dfn>ThreadSanitizer</dfn> (<code>--sanitize thread</code>) does the same for data races: run the unlocked counter from lesson 27 under it and it reports the two threads and the conflicting lines.</p>
+
+<h2>Which tool for which bug?</h2>
+<table>
+<tr><th>Bug</th><th>Caught by</th></tr>
+<tr><td>null dereference, bad index, bad cast</td><td>always, by Quill itself</td></tr>
+<tr><td>reference-cycle leak</td><td><code>heap_live()</code> tests, <code>--check</code></td></tr>
+<tr><td>overflow, double free, use after free in <code>Mem</code></td><td><code>--sanitize address</code>, plus <code>Mem.live()</code> for leaks</td></tr>
+<tr><td>bugs inside a C library</td><td><code>--sanitize address</code></td></tr>
+<tr><td>data race</td><td><code>--sanitize thread</code> (macOS and Linux)</td></tr>
+</table>
+
+<div class="quiz"><p>You suspect a leak in a pure Quill program (no unsafe, no native code). What's the quickest tool?</p>
+<button>--sanitize thread</button><button data-correct>--check, or a heap_live() test</button><button>quill emit</button>
+<p class="why">Leaks in safe Quill are reference cycles in Quill's own heap, which is exactly what <code>--check</code> and <code>heap_live()</code> watch.</p></div>
+
+<h2>Finding the cycle</h2>
+<p>The checker tells you <em>that</em> objects leaked, not <em>which</em>. To narrow it down:</p>
+<ol>
+<li>Wrap smaller and smaller pieces of the program in a <code>heap_live()</code> check until one piece leaks.</li>
+<li>In that piece, list every field of class type and ask: who owns whom? Any pair of objects that can point at each other is a suspect.</li>
+<li>Make the back-pointer <code>weak</code>, or set a link to <code>null</code> when you're done with it.</li>
+</ol>
+<textarea class="code" data-lang="quill" data-run>
+class Observer:
+    subject: Subject
+    def init(self, s: Subject):
+        self.subject = s
+        s.observers.add(self)
+
+class Subject:
+    observers: List[Observer]
+    def init(self):
+        self.observers = new List[Observer]()
+
+class Main:
+    static def scenario(weakFix: bool):
+        s = new Subject()
+        o = new Observer(s)
+        if weakFix:
+            o.subject = null          # break the cycle by hand
+        o = null
+
+    static def main():
+        b = heap_live()
+        Main.scenario(false)
+        print("without the fix:", heap_live() - b, "leaked")
+        b = heap_live()
+        Main.scenario(true)
+        print("with the fix:   ", heap_live() - b, "leaked")
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Shipping a build made with <code>--check</code> or a sanitizer. They're slow and memory-hungry by design.</li>
+<li>Expecting <code>--check</code> to see <code>Mem</code> or C memory. It doesn't; use AddressSanitizer.</li>
+<li>Measuring <code>heap_live()</code> while a variable still holds the object. Set it to <code>null</code> or let the method return first.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Fix the doubly linked list at the top of this lesson so both checks print <code>ok</code>.</p>
+<details><summary>Show answer</summary><p>Declare <code>prev: weak Node</code>. Now each node is owned only by the one before it, and the chain frees from the head.</p></details></li>
+<li><p>Turn <code>LeakCheck</code> into a class you create at the start of a test and call <code>finish(name)</code> on at the end, and use it to test that a <code>Map[str, List[int]]</code> filled with data and then cleared leaks nothing once the map is set to null.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class LeakCheck:
+    before: int
+    def init(self):
+        self.before = heap_live()
+    def finish(self, name: str):
+        n = heap_live() - self.before     # this object already existed when before was read
+        if n == 0:
+            print("ok  ", name)
+        else:
+            print("LEAK", name, n)
+
+class Main:
+    static def main():
+        lc = new LeakCheck()
+        m = new Map[str, List[int]]()
+        for i in range(50):
+            m["k" + str(i)] = [i, i * 2, i * 3]
+        m.clear()
+        m = null
+        lc.finish("map of lists")
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What is a canary?</summary><p>A known pattern written just past each block; if it changes, something overflowed the block.</p></details>
+<details><summary>Why can't <code>--check</code> find a double free of <code>Mem.alloc</code> memory?</summary><p><code>Mem</code> uses the C allocator directly, outside Quill's heap; AddressSanitizer watches that.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>heap_live()</code> before and after is a leak test you can write anywhere.</li>
+<li><code>--check</code> finds leaks, overflows, double frees and use after free in Quill's heap, on every platform.</li>
+<li><code>--sanitize address</code> covers <code>Mem</code> and C code; <code>--sanitize thread</code> finds races.</li>
+<li>Find cycles by narrowing down, then ask who owns whom.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

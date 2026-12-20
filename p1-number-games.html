@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project: number games</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="p1-number-games">
+<main><article>
+<h1>Project: number games</h1>
+<p class="lede">Time to put everything together. You'll build a small collection of number puzzles, step by step: a digit analyser, a perfect-number hunter, a Collatz explorer and a computer that guesses your secret number. Each step uses variables, decisions, loops and methods.</p>
+
+<section class="goals"><h2>In this project you will</h2><ul>
+<li>Break a problem into small methods, each with one job.</li>
+<li>Combine loops, conditions and accumulators.</li>
+<li>Test each piece before building the next.</li>
+<li>Write a simple version of a famous algorithm: binary search.</li>
+</ul><p class="time">About 60–90 minutes. Do it in parts if you like.</p></section>
+
+<h2>How to work through a project</h2>
+<p>Professional programmers rarely write a whole program in one go. They build one small piece, run it, check the output, and only then move on. Each step below follows that rhythm. Before you open the code for a step, try writing it yourself in the editor of the step before.</p>
+
+<h2>Step 1: digit tools</h2>
+<p>We'll start with two methods: one that adds up the digits of a number, and one that counts them. Both use the trick from Lesson 3: <code>% 10</code> gives the last digit and <code>/ 10</code> removes it.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Digits:
+    static def sum(n: int) -> int:
+        total = 0
+        while n > 0:
+            total += n % 10
+            n = n / 10
+        return total
+
+    static def count(n: int) -> int:
+        if n == 0:
+            return 1
+        c = 0
+        while n > 0:
+            c += 1
+            n = n / 10
+        return c
+
+class Main:
+    static def main():
+        print(Digits.sum(4728), Digits.count(4728))
+        print(Digits.sum(0), Digits.count(0))
+        print(Digits.sum(999999), Digits.count(999999))
+</textarea>
+<p>Notice the test calls in <code>main</code>: a few inputs including an awkward one (0). Testing edge cases early catches mistakes while the code is still small.</p>
+<div class="try"><span class="label">Try it</span><p>Add a method <code>reverse(n: int) -&gt; int</code> that turns 1234 into 4321. Hint: build the answer with <code>result = result * 10 + n % 10</code>.</p></div>
+
+<h2>Step 2: perfect numbers</h2>
+<p>A number is <dfn>perfect</dfn> if it equals the sum of its divisors (not counting itself). 6 is perfect: 1 + 2 + 3 = 6. Let's find all perfect numbers below 10,000.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Numbers:
+    static def divisorSum(n: int) -> int:
+        total = 0
+        for d in range(1, n):
+            if n % d == 0:
+                total += d
+        return total
+
+    static def isPerfect(n: int) -> bool:
+        return n > 1 and Numbers.divisorSum(n) == n
+
+class Main:
+    static def main():
+        for n in range(1, 10000):
+            if Numbers.isPerfect(n):
+                print(n, "is perfect")
+</textarea>
+<p>That works, but it tries every possible divisor of every number: about 50 million checks. Divisors come in pairs (if <code>d</code> divides <code>n</code>, so does <code>n / d</code>), so we only need to try up to the square root. Here's a faster version. Compare how long each one takes, using the timing shown next to the output:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Numbers:
+    static def divisorSum(n: int) -> int:
+        if n < 2:
+            return 0
+        total = 1
+        d = 2
+        while d * d <= n:
+            if n % d == 0:
+                total += d
+                other = n / d
+                if other != d:
+                    total += other
+            d += 1
+        return total
+
+class Main:
+    static def main():
+        for n in range(2, 10000):
+            if Numbers.divisorSum(n) == n:
+                print(n, "is perfect")
+</textarea>
+<p>Same answers, a fraction of the work. Thinking about <em>how much</em> work an approach does is called analysing its <dfn>complexity</dfn>, and it's often the difference between a program that takes seconds and one that takes hours.</p>
+
+<h2>Step 3: the Collatz explorer</h2>
+<p>Take any positive number. If it's even, halve it; if it's odd, multiply by 3 and add 1. Repeat. Mathematicians believe you always reach 1 eventually, but nobody has proved it! Let's find which starting number below 10,000 takes the most steps.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Collatz:
+    static def steps(start: int) -> int:
+        n = start
+        count = 0
+        while n != 1:
+            if n % 2 == 0:
+                n = n / 2
+            else:
+                n = 3 * n + 1
+            count += 1
+        return count
+
+class Main:
+    static def main():
+        best = 1
+        bestSteps = 0
+        for n in range(1, 10000):
+            s = Collatz.steps(n)
+            if s > bestSteps:
+                best = n
+                bestSteps = s
+        print("Longest chain below 10000 starts at", best, "with", bestSteps, "steps")
+</textarea>
+<p>This is the “keep the best so far” pattern: a variable holding the current champion, replaced whenever something better turns up.</p>
+
+<h2>Step 4: the computer guesses your number</h2>
+<p>Think of a number from 1 to 1000. The computer guesses 500. You say “higher” or “lower”. How many guesses does it need, at most? With the right strategy, only 10: each guess halves the range that's left. That strategy is called <dfn>binary search</dfn>.</p>
+<p>We haven't learned to read input yet (that's Lesson 21), so the secret number is in a variable and a method plays your part, answering -1 for “lower”, 1 for “higher” and 0 for “correct”.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Game:
+    static def answer(guess: int, secret: int) -> int:
+        if guess > secret:
+            return -1     # lower
+        if guess < secret:
+            return 1      # higher
+        return 0          # correct
+
+    static def play(secret: int) -> int:
+        low = 1
+        high = 1000
+        guesses = 0
+        while true:
+            guess = (low + high) / 2
+            guesses += 1
+            reply = Game.answer(guess, secret)
+            if reply == 0:
+                print("  Is it", guess, "? Yes!")
+                return guesses
+            if reply < 0:
+                print("  Is it", guess, "? Lower.")
+                high = guess - 1
+            else:
+                print("  Is it", guess, "? Higher.")
+                low = guess + 1
+
+class Main:
+    static def main():
+        secret = 737
+        print("Secret number:", secret)
+        n = Game.play(secret)
+        print("Found it in", n, "guesses")
+</textarea>
+<div class="try"><span class="label">Try it</span><ol>
+<li>Try different secrets: 1, 1000, 500, 333. Does it ever need more than 10 guesses?</li>
+<li>Add a loop in <code>main</code> that plays every secret from 1 to 1000 (remove the prints inside <code>play</code> first!) and reports the largest number of guesses needed.</li>
+</ol></div>
+
+<h2>Step 5: putting it together</h2>
+<p>Here's a complete program that reports on a number using all the tools. It's longer than anything so far, but every method is short and does one thing, so it's easy to read.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Report:
+    static def digitSum(n: int) -> int:
+        total = 0
+        while n > 0:
+            total += n % 10
+            n = n / 10
+        return total
+
+    static def isPrime(n: int) -> bool:
+        if n < 2:
+            return false
+        d = 2
+        while d * d <= n:
+            if n % d == 0:
+                return false
+            d += 1
+        return true
+
+    static def collatzSteps(n: int) -> int:
+        count = 0
+        while n != 1:
+            if n % 2 == 0:
+                n = n / 2
+            else:
+                n = 3 * n + 1
+            count += 1
+        return count
+
+    static def describe(n: int):
+        print("== " + str(n) + " ==")
+        print("  digit sum:     ", Report.digitSum(n))
+        if n % 2 == 0:
+            print("  parity:         even")
+        else:
+            print("  parity:         odd")
+        if Report.isPrime(n):
+            print("  prime:          yes")
+        else:
+            print("  prime:          no")
+        print("  collatz steps: ", Report.collatzSteps(n))
+
+class Main:
+    static def main():
+        Report.describe(27)
+        Report.describe(97)
+        Report.describe(1024)
+</textarea>
+
+<section class="exercises"><h2>Extensions</h2><ol>
+<li><p>Add an <code>isPalindrome(n: int) -&gt; bool</code> check to the report (a number that reads the same backwards, like 1221). Hint: reverse the digits and compare.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Report:
+    static def reverse(n: int) -> int:
+        result = 0
+        while n > 0:
+            result = result * 10 + n % 10
+            n = n / 10
+        return result
+
+    static def isPalindrome(n: int) -> bool:
+        return n == Report.reverse(n)
+
+class Main:
+    static def main():
+        for n in [1221, 1234, 7, 10]:
+            print(n, Report.isPalindrome(n))
+</textarea>
+<p>(<code>[1221, 1234, 7, 10]</code> is a list literal: a quick way to loop over a few chosen values. Lists are coming up in Lesson 13.)</p></details></li>
+<li><p>Find all the prime numbers below 100 whose digits also add up to a prime (like 11: 1 + 1 = 2).</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def isPrime(n: int) -> bool:
+        if n < 2:
+            return false
+        d = 2
+        while d * d <= n:
+            if n % d == 0:
+                return false
+            d += 1
+        return true
+
+    static def digitSum(n: int) -> int:
+        total = 0
+        while n > 0:
+            total += n % 10
+            n = n / 10
+        return total
+
+    static def main():
+        line = ""
+        for n in range(2, 100):
+            if Main.isPrime(n) and Main.isPrime(Main.digitSum(n)):
+                line += str(n) + " "
+        print(line)
+</textarea></details></li>
+</ol></section>
+
+<section class="recap"><h2>What you practised</h2><ul>
+<li>Splitting a problem into small, testable static methods grouped in classes.</li>
+<li>Loops with accumulators, “best so far” and early return.</li>
+<li>Making code faster by doing less work (only checking divisors up to the square root).</li>
+<li>Binary search: halving the possibilities each step.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

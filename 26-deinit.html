@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Destructors and resource cleanup</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="26-deinit">
+<main><article>
+<h1>Destructors and resource cleanup</h1>
+<p class="lede">Memory isn't the only thing a program borrows. Files, network connections, locks and hardware all have to be given back. Because Quill frees objects at a predictable moment, an object can clean up after itself when it dies. That method is called a destructor, and in Quill it's named <code>deinit</code>.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Write a <code>deinit</code> method and predict exactly when it runs.</li>
+<li>Use it to release resources automatically.</li>
+<li>Combine <code>deinit</code> with <code>finally</code>, and know when to use which.</li>
+<li>Understand how destructors and inheritance interact.</li>
+</ul><p class="time">About 40 minutes.</p></section>
+
+<h2>Your first destructor</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Noisy:
+    name: str
+    def init(self, name: str):
+        self.name = name
+        print("  hello from", name)
+    def deinit(self):
+        print("  goodbye from", self.name)
+
+class Main:
+    static def main():
+        print("start")
+        a = new Noisy("A")
+        b = new Noisy("B")
+        print("dropping A")
+        a = null
+        print("end of main")
+</textarea>
+<p>“goodbye from A” appears the moment <code>a</code> is set to <code>null</code>: its count hit zero. B's destructor runs when <code>main</code> ends and its locals go away. <code>deinit</code> runs just before the object's fields are released, so you can still use them inside it.</p>
+
+<h2>Scope decides the moment</h2>
+<p>A local dies at the end of the method that owns it. That makes destructors an easy way to do something “when this block of work is finished”:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Timer:
+    label: str
+    def init(self, label: str):
+        self.label = label
+        print("[" + label + "] started")
+    def deinit(self):
+        print("[" + self.label + "] finished")
+
+class Main:
+    static def step(name: str):
+        t = new Timer(name)
+        print("   working on", name)
+
+    static def main():
+        Main.step("load")
+        Main.step("process")
+        Main.step("save")
+</textarea>
+<p>This trick is called <dfn>RAII</dfn> (“resource acquisition is initialisation”) in C++: get the resource in the constructor, give it back in the destructor, and let scope do the rest.</p>
+
+<h2>A resource that can't be forgotten</h2>
+<p>Here's a pretend file. It's opened in <code>init</code> and closed in <code>deinit</code>, so a caller can't forget to close it, even if they return early:</p>
+<textarea class="code" data-lang="quill" data-run>
+class FakeFile:
+    name: str
+    open: bool
+    def init(self, name: str):
+        self.name = name
+        self.open = true
+        print("open", name)
+    def write(self, text: str):
+        print("  " + self.name + " <- " + text)
+    def deinit(self):
+        if self.open:
+            print("close", self.name)
+
+class Main:
+    static def save(n: int):
+        f = new FakeFile("report" + str(n) + ".txt")
+        f.write("header")
+        if n == 2:
+            print("  nothing more to write, returning early")
+            return
+        f.write("body")
+
+    static def main():
+        Main.save(1)
+        Main.save(2)
+</textarea>
+
+<h2>When an exception passes through</h2>
+<p>When an exception leaves a method, Quill releases that method's locals as it goes, so destructors run during exception unwinding too:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Guard:
+    name: str
+    def init(self, name: str):
+        self.name = name
+    def deinit(self):
+        print("cleaned up", self.name)
+
+class Main:
+    static def risky():
+        g = new Guard("risky's guard")
+        throw new Error("something broke")
+
+    static def main():
+        try:
+            Main.risky()
+        catch Error as e:
+            print("caught:", e.message)
+</textarea>
+<p>The guard is cleaned up <em>before</em> the catch block runs, because unwinding leaves <code>risky</code> first.</p>
+
+<h2>deinit or finally?</h2>
+<p>Both run cleanup however a block ends. Pick by asking where the cleanup belongs:</p>
+<table>
+<tr><th>Use <code>deinit</code> when…</th><th>Use <code>finally</code> when…</th></tr>
+<tr><td>cleanup belongs to an <em>object</em>, wherever it ends up</td><td>cleanup belongs to <em>this block of code</em></td></tr>
+<tr><td>the object might be stored and outlive the method</td><td>you're holding something you didn't create, like a lock you were given</td></tr>
+<tr><td>e.g. a file object, a connection</td><td>e.g. <code>lock()</code> / <code>unlock()</code>, restoring a setting</td></tr>
+</table>
+<textarea class="code" data-lang="quill" data-run>
+class Settings:
+    verbose: bool
+
+class Main:
+    static def quietly(s: Settings, fail: bool):
+        old = s.verbose
+        s.verbose = false
+        try:
+            print("  working, verbose =", s.verbose)
+            if fail:
+                throw new Error("oops")
+        finally:
+            s.verbose = old            # always restored
+
+    static def main():
+        s = new Settings()
+        s.verbose = true
+        Main.quietly(s, false)
+        try:
+            Main.quietly(s, true)
+        catch Error:
+            print("  it failed")
+        print("verbose is back to", s.verbose)
+</textarea>
+
+<div class="quiz"><p>An object is stored in a list, and the method that created it returns. Does its <code>deinit</code> run?</p>
+<button>Yes, when the method returns</button><button data-correct>No, not until the list lets go of it</button><button>Only if you call it yourself</button>
+<p class="why">The list holds a reference, so the count is still above zero. <code>deinit</code> runs when the last reference goes, wherever that is.</p></div>
+
+<h2>Destructors and inheritance</h2>
+<p>Only the nearest <code>deinit</code> in the class chain runs. A subclass's destructor doesn't call its parent's automatically. If the parent has cleanup to do, call it yourself with <code>super</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Connection:
+    def deinit(self):
+        print("connection: socket closed")
+
+class SecureConnection < Connection:
+    def deinit(self):
+        print("secure: session keys wiped")
+        super.deinit()
+
+class Main:
+    static def main():
+        c = new SecureConnection()
+        c = null
+</textarea>
+
+<div class="callout warn"><span class="label">Keep destructors small</span><ul>
+<li>Don't throw from <code>deinit</code>. It may be running while another exception is already in flight.</li>
+<li>Don't rely on <code>deinit</code> for objects caught in a reference cycle. They're never freed, so it never runs.</li>
+<li><code>deinit</code> takes no arguments and returns nothing, and you never call it directly (except via <code>super.deinit()</code>).</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write an <code>Indent</code> class: creating one increases a static-like shared depth (store it in a <code>Depth</code> object you pass in), and its destructor decreases it. Use it to print a nested outline.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Depth:
+    n: int
+    def say(self, s: str):
+        print("  ".repeat(self.n) + s)
+
+class Indent:
+    d: Depth
+    def init(self, d: Depth):
+        self.d = d
+        d.n += 1
+    def deinit(self):
+        self.d.n -= 1
+
+class Main:
+    static def section(d: Depth, name: str, depth: int):
+        d.say(name)
+        i = new Indent(d)
+        if depth > 0:
+            Main.section(d, name + ".1", depth - 1)
+            Main.section(d, name + ".2", depth - 1)
+
+    static def main():
+        d = new Depth()
+        Main.section(d, "1", 2)
+        d.say("done")
+</textarea></details></li>
+<li><p>Make a <code>Counter</code> of live objects: every <code>Tracked</code> object increments a shared count in <code>init</code> and decrements it in <code>deinit</code>. Create ten in a loop and print the count after.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Count:
+    live: int
+
+class Tracked:
+    c: Count
+    def init(self, c: Count):
+        self.c = c
+        c.live += 1
+    def deinit(self):
+        self.c.live -= 1
+
+class Main:
+    static def main():
+        c = new Count()
+        keep = new List[Tracked]()
+        for i in range(10):
+            t = new Tracked(c)
+            if i % 2 == 0:
+                keep.add(t)
+        print("live:", c.live)
+        keep.clear()
+        print("live:", c.live)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>When does <code>deinit</code> run?</summary><p>When the object's last strong reference goes away, just before its fields are released.</p></details>
+<details><summary>Does a subclass's <code>deinit</code> run the parent's?</summary><p>No. Call <code>super.deinit()</code> yourself.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>def deinit(self)</code> runs at a predictable moment: when the count hits zero.</li>
+<li>Acquire in <code>init</code>, release in <code>deinit</code>, and scope does the rest (RAII).</li>
+<li>Destructors run during exception unwinding too.</li>
+<li><code>deinit</code> for cleanup owned by an object; <code>finally</code> for cleanup owned by a block.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Installing Quill and the command line</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="30-install">
+<main><article>
+<h1>Installing Quill and the command line</h1>
+<p class="lede">Everything so far has run in your browser. Now you'll set Quill up on your own computer, where it compiles programs into real native executables you can copy, share and run without Quill installed. You'll also get comfortable with the terminal, the tool every programmer uses daily.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Install Quill and its one requirement, clang, on macOS, Linux or Windows.</li>
+<li>Use <code>quill run</code>, <code>quill build</code> and <code>quill emit</code>.</li>
+<li>Understand exit codes and optimisation levels.</li>
+<li>Set up an editor with Quill support.</li>
+</ul><p class="time">About 45 minutes, plus download time.</p></section>
+
+<h2>What you need</h2>
+<p>Quill's compiler is a Python program, <code>quill.py</code>, with no dependencies of its own. It writes LLVM IR and hands it to <strong>clang</strong> to make machine code. So you need:</p>
+<table>
+<tr><th></th><th>macOS</th><th>Linux (Debian/Ubuntu)</th><th>Windows</th></tr>
+<tr><td>Python 3</td><td>preinstalled, or <code>brew install python</code></td><td><code>sudo apt install python3</code></td><td>python.org installer, or <code>winget install Python.Python.3.12</code></td></tr>
+<tr><td>clang</td><td><code>xcode-select --install</code></td><td><code>sudo apt install clang</code></td><td>the LLVM installer, or <code>winget install LLVM.LLVM</code></td></tr>
+<tr><td>a linker</td><td>included</td><td>included</td><td><code>gcc</code> from a MinGW-w64 toolchain (w64devkit or winlibs) on <code>PATH</code></td></tr>
+<tr><td>git</td><td>included with the Xcode tools</td><td><code>sudo apt install git</code></td><td><code>winget install Git.Git</code></td></tr>
+</table>
+
+<h2>Getting Quill</h2>
+<p>Quill lives in a git repository. Clone it somewhere permanent:</p>
+<textarea class="code" data-lang="sh">
+git clone https://github.com/aaryanbindage/Quill.git ~/quill
+python3 ~/quill/quill.py --help
+</textarea>
+<p>Typing <code>python3 ~/quill/quill.py</code> every time gets old. Make a short command called <code>quill</code>:</p>
+<textarea class="code" data-lang="sh">
+# macOS / Linux: add this line to ~/.zshrc or ~/.bashrc, then open a new terminal
+alias quill="python3 ~/quill/quill.py"
+
+# Windows (PowerShell): add this to your $PROFILE
+function quill { python "$HOME\quill\quill.py" @args }
+</textarea>
+<p>Check it works:</p>
+<textarea class="code" data-lang="sh">
+$ quill --help
+usage: quill [-h] command ...
+
+The Quill compiler and package manager
+
+positional arguments:
+  command
+    run       compile and run a program
+    build     compile to a native executable
+    emit      print the LLVM IR
+    boot      build the program as an x86_64 kernel and boot it in QEMU
+    wrap      generate a Quill wrapper for a C or C++ library
+    hood      Under the hood: show what the compiler does with a program
+    web       build websites in Quill and bundle them as desktop apps
+    new       create a project in a new folder
+    ...
+</textarea>
+<p>To update Quill later, run <code>git -C ~/quill pull</code>.</p>
+
+<h2>A terminal survival kit</h2>
+<p>If the terminal is new to you, these few commands cover most of what you'll do:</p>
+<table>
+<tr><th>macOS / Linux</th><th>Windows PowerShell</th><th>Does</th></tr>
+<tr><td><code>pwd</code></td><td><code>pwd</code></td><td>where am I?</td></tr>
+<tr><td><code>ls</code></td><td><code>ls</code></td><td>list files here</td></tr>
+<tr><td><code>cd folder</code>, <code>cd ..</code></td><td>same</td><td>go into a folder, go up one</td></tr>
+<tr><td><code>mkdir name</code></td><td>same</td><td>make a folder</td></tr>
+<tr><td><code>./program</code></td><td><code>.\program.exe</code></td><td>run a program in this folder</td></tr>
+<tr><td>↑ and Tab</td><td>same</td><td>repeat a command, complete a name</td></tr>
+</table>
+
+<h2>Run, build and emit</h2>
+<p>Save this as <code>hello.ql</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        for i in range(3):
+            print("Hello from a native program", i)
+</textarea>
+<textarea class="code" data-lang="sh">
+quill run hello.ql              # compile to a temporary program, run it, delete it
+quill build hello.ql -o hello   # make a real executable called hello (hello.exe on Windows)
+./hello                         # run it: no Quill needed any more
+quill emit hello.ql             # print the LLVM IR instead of building
+</textarea>
+<p><code>quill run</code> is what you'll use while working. <code>quill build</code> makes something you can give to other people: a small self-contained program (around 130 KB for a hello-world) that runs on any machine with the same operating system and processor. Lesson 34 shows how to build for other systems.</p>
+
+<h3>Optimisation levels</h3>
+<p><code>build</code> takes <code>-O0</code> to <code>-O3</code>, passed straight to clang. <code>-O0</code> compiles fastest and is easiest to debug; <code>-O2</code> and <code>-O3</code> take longer to compile and produce faster programs.</p>
+<textarea class="code" data-lang="sh">
+quill build primes.ql -o primes -O3
+quill build primes.ql -o primes --keep-ll     # also keep primes.ll, the IR, to read
+</textarea>
+
+<h2>Exit codes</h2>
+<p>Every program ends with a number, its <dfn>exit code</dfn>. 0 means success; anything else means some kind of failure. Scripts and build tools check it. In Quill, <code>main</code> can return an <code>int</code> to choose the code:</p>
+<textarea class="code" data-lang="quill" data-run data-expect="crash">
+class Main:
+    static def main() -> int:
+        errors = 2
+        if errors > 0:
+            print(errors, "problems found")
+            return 1
+        print("all good")
+        return 0
+</textarea>
+<p>Quill itself uses exit code 1 for compile errors, uncaught exceptions and runtime errors, so a failing program can be detected from a script:</p>
+<textarea class="code" data-lang="sh">
+quill run check.ql && echo "passed" || echo "failed"     # macOS / Linux
+echo $?                                                  # the last exit code
+</textarea>
+
+<div class="quiz"><p>You built <code>game</code> with <code>quill build</code> and copied it to a friend's computer with the same OS and CPU. What do they need installed?</p>
+<button>Quill and clang</button><button>Python</button><button data-correct>Nothing</button>
+<p class="why">A built program is native machine code. The compiler is only needed to build it.</p></div>
+
+<h2>Editor support</h2>
+<p>Any text editor works, but one that understands Quill shows errors as you type. The Quill repository includes extensions in <code>editors/</code>:</p>
+<table>
+<tr><th>Editor</th><th>You get</th></tr>
+<tr><td>VS Code, VSCodium, Cursor</td><td>highlighting, snippets, live errors from the real compiler, Run/Build buttons above <code>main</code></td></tr>
+<tr><td>JetBrains IDEs (IntelliJ, PyCharm, CLion…)</td><td>highlighting, the language server through LSP4IJ, run icons in the gutter</td></tr>
+<tr><td>Quill IDE</td><td>a dedicated IDE for Quill</td></tr>
+</table>
+<p>The language server imports the compiler itself, so the errors in your editor are exactly what <code>quill build</code> would report. Set your editor to indent with <strong>four spaces</strong>, since tabs are an error in Quill.</p>
+
+<div class="callout mistake"><span class="label">Common problems</span><ul>
+<li><code>clang: command not found</code>: clang isn't installed, or isn't on your <code>PATH</code>. Open a new terminal after installing.</li>
+<li><code>quill: command not found</code>: the alias isn't loaded. Open a new terminal, or run <code>source ~/.zshrc</code>.</li>
+<li>On Windows, a linker error mentioning <code>gcc</code>: install a MinGW-w64 toolchain and add its <code>bin</code> folder to <code>PATH</code>.</li>
+<li>“tabs are not allowed”: your editor inserted a tab. Turn on “insert spaces”.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Install Quill, then build any program from an earlier lesson with <code>-O0</code> and with <code>-O3</code>. Compare the file sizes (<code>ls -l</code>) and, for a slow program like the prime counter, the run times (<code>time ./primes</code>).</p></li>
+<li><p>Write a program whose exit code is the number of command-like words it finds in its input that it doesn't recognise, and test it with <code>echo "add list fly" | quill run cmd.ql; echo $?</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run data-stdin="add list fly" data-expect="crash">
+bring std.console
+
+class Main:
+    static def main() -> int:
+        known = {"add", "list", "remove"}
+        bad = 0
+        line = Console.readLine()
+        while line != null:
+            for w in line.split(" "):
+                if not w.isEmpty() and not known.has(w):
+                    print("unknown:", w)
+                    bad += 1
+            line = Console.readLine()
+        return bad
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What's the difference between <code>quill run</code> and <code>quill build</code>?</summary><p><code>run</code> compiles to a temporary program and runs it; <code>build</code> writes an executable you keep.</p></details>
+<details><summary>What does an exit code of 0 mean?</summary><p>Success. Anything else is a failure of some kind.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Quill needs Python 3 and clang (plus MinGW gcc on Windows).</li>
+<li>Clone the repository and alias <code>quill</code> to <code>python3 ~/quill/quill.py</code>.</li>
+<li><code>run</code> while developing, <code>build -O2</code> to ship, <code>emit</code> to read the IR.</li>
+<li><code>main</code> can return an exit code; 0 means success.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

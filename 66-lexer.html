@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build a language 1: the lexer</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="66-lexer">
+<main><article>
+<h1>Build a language 1: the lexer</h1>
+<p class="lede">Over the next five lessons you'll build a programming language from nothing: <strong>Pip</strong>, a small scripting language with variables, functions, closures and lists. Quill itself works the same way, just bigger. Step one is the <dfn>lexer</dfn>, which chops source text into words called tokens.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>See the stages of a language implementation.</li>
+<li>Design Pip's tokens: numbers, strings, names, keywords, operators.</li>
+<li>Write a lexer that scans text one character at a time.</li>
+<li>Handle comments, two-character operators and significant newlines.</li>
+<li>Report errors with line numbers.</li>
+</ul><p class="time">About 55 minutes.</p></section>
+
+<h2>The pipeline</h2>
+<p>Almost every language implementation is a pipeline of stages, each turning one representation into the next:</p>
+<pre>  source text ──lexer──▶ tokens ──parser──▶ syntax tree ──interpreter──▶ results
+                                                       └──compiler──▶ bytecode / machine code</pre>
+<ul>
+<li><strong>Lexer</strong> (this lesson): <code>let x = 3 * (y + 1)</code> becomes <code>let</code>, <code>x</code>, <code>=</code>, <code>3</code>, <code>*</code>, <code>(</code>, <code>y</code>, <code>+</code>, <code>1</code>, <code>)</code>.</li>
+<li><strong>Parser</strong> (lesson 67): tokens become a tree showing structure: the <code>*</code> applies to <code>3</code> and <code>(y + 1)</code>.</li>
+<li><strong>Interpreter</strong> (68–69): walk the tree and compute.</li>
+<li><strong>Bytecode compiler and VM</strong> (70): a faster alternative to walking the tree.</li>
+</ul>
+<p>Quill's compiler has the same front stages (look for <code>class Lexer</code> in <code>quill.py</code>), then generates LLVM IR instead of interpreting (lesson 29).</p>
+
+<h2>A first taste of Pip</h2>
+<p>Here's what Pip will look like when we're done. Python-like, with braces for blocks:</p>
+<textarea class="code" data-lang="text">
+# Pip: a tiny scripting language
+fn greet(name) {
+    return "hello, " + name
+}
+
+let scores = [7, 9, 4]
+let total = 0
+let i = 0
+while i < len(scores) {
+    total = total + scores[i]
+    i = i + 1
+}
+print greet("pip") + "! total = " + total
+</textarea>
+
+<h2>Designing the tokens</h2>
+<table>
+<tr><th>Kind</th><th>Examples</th><th>Rule</th></tr>
+<tr><td><code>num</code></td><td><code>42</code> <code>3.14</code></td><td>digits, optionally a dot and more digits</td></tr>
+<tr><td><code>str</code></td><td><code>"hello"</code></td><td>anything between double quotes, on one line</td></tr>
+<tr><td><code>id</code></td><td><code>total</code> <code>scores2</code> <code>my_name</code></td><td>a letter or underscore, then letters, digits, underscores</td></tr>
+<tr><td><code>kw</code></td><td><code>let fn return if else while print true false nil and or not</code></td><td>identifiers that are reserved words</td></tr>
+<tr><td><code>op</code></td><td><code>+ - * / % = == != &lt; &lt;= &gt; &gt;= ( ) { } [ ] ,</code></td><td>punctuation, longest match first</td></tr>
+<tr><td><code>nl</code></td><td>end of line</td><td>ends a statement (except inside brackets)</td></tr>
+<tr><td><code>eof</code></td><td></td><td>end of input, so the parser never runs off the end</td></tr>
+</table>
+<p>Spaces and <code>#</code> comments produce no tokens at all; the lexer throws them away. Each token remembers its line number so later errors can point at the right place.</p>
+
+<h2>The lexer</h2>
+<p>The lexer is a loop with a position in the text. It looks at the current character and decides what kind of token starts there: a digit starts a number, a letter starts a name, a quote starts a string. Then it consumes characters until that token ends. It's a state machine (lesson 55) with the state hidden in which branch of the <code>if</code> we're in.</p>
+<textarea class="code" data-lang="quill" data-module="lexer.ql">
+class Token:
+    kind: str                # "num" "str" "id" "kw" "op" "nl" "eof"
+    text: str
+    line: int
+    def init(self, kind: str, text: str, line: int):
+        self.kind = kind
+        self.text = text
+        self.line = line
+    def toString(self) -&gt; str:
+        if self.kind == "nl" or self.kind == "eof":
+            return self.kind
+        return self.kind + ":" + self.text
+
+class PipError &lt; Error:
+    line: int
+    def init(self, line: int, msg: str):
+        super.init("line " + str(line) + ": " + msg)
+        self.line = line
+
+class Lexer:
+    src: str
+    pos: int
+    line: int
+    depth: int               # open ( and [ : newlines inside them don't end statements
+    tokens: List[Token]
+    keywords: Set[str]
+
+    def init(self, src: str):
+        self.src = src
+        self.line = 1
+        self.tokens = new List[Token]()
+        self.keywords = new Set[str]()
+        for k in ["let", "fn", "return", "if", "else", "while", "print", "true", "false", "nil", "and", "or", "not"]:
+            self.keywords.add(k)
+
+    static def isDigit(c: str) -&gt; bool:
+        return c != "" and c.byteAt(0) &gt;= 48 and c.byteAt(0) &lt;= 57
+
+    static def isAlpha(c: str) -&gt; bool:
+        if c == "":
+            return false
+        b = c.byteAt(0)
+        return (b &gt;= 65 and b &lt;= 90) or (b &gt;= 97 and b &lt;= 122) or b == 95
+
+    def peek(self, ahead: int) -&gt; str:
+        i = self.pos + ahead
+        if i &gt;= self.src.length():
+            return ""
+        return self.src.charAt(i)
+
+    def add(self, kind: str, text: str):
+        self.tokens.add(new Token(kind, text, self.line))
+
+    def endLine(self):
+        if self.depth == 0 and not self.tokens.isEmpty() and self.tokens[self.tokens.size() - 1].kind != "nl":
+            self.add("nl", "")
+
+    def tokenize(self) -&gt; List[Token]:
+        while self.pos &lt; self.src.length():
+            c = self.peek(0)
+            if c == " " or c == "\t" or c == "\r":
+                self.pos += 1
+            elif c == "#":
+                while self.pos &lt; self.src.length() and self.peek(0) != "\n":
+                    self.pos += 1
+            elif c == "\n":
+                self.endLine()
+                self.line += 1
+                self.pos += 1
+            elif Lexer.isDigit(c):
+                start = self.pos
+                while Lexer.isDigit(self.peek(0)):
+                    self.pos += 1
+                if self.peek(0) == "." and Lexer.isDigit(self.peek(1)):
+                    self.pos += 1
+                    while Lexer.isDigit(self.peek(0)):
+                        self.pos += 1
+                self.add("num", self.src.substring(start, self.pos))
+            elif Lexer.isAlpha(c):
+                start = self.pos
+                while Lexer.isAlpha(self.peek(0)) or Lexer.isDigit(self.peek(0)):
+                    self.pos += 1
+                word = self.src.substring(start, self.pos)
+                if self.keywords.has(word):
+                    self.add("kw", word)
+                else:
+                    self.add("id", word)
+            elif c == "\"":
+                self.pos += 1
+                start = self.pos
+                while self.peek(0) != "\"":
+                    if self.peek(0) == "" or self.peek(0) == "\n":
+                        throw new PipError(self.line, "unterminated string")
+                    self.pos += 1
+                self.add("str", self.src.substring(start, self.pos))
+                self.pos += 1
+            else:
+                two = c + self.peek(1)
+                if two == "==" or two == "!=" or two == "&lt;=" or two == "&gt;=":
+                    self.add("op", two)
+                    self.pos += 2
+                elif "+-*/%&lt;&gt;=(){}[],".contains(c):
+                    if c == "(" or c == "[":
+                        self.depth += 1
+                    elif (c == ")" or c == "]") and self.depth &gt; 0:
+                        self.depth -= 1
+                    self.add("op", c)
+                    self.pos += 1
+                else:
+                    throw new PipError(self.line, "unexpected character '" + c + "'")
+        self.endLine()
+        self.add("eof", "")
+        return self.tokens
+</textarea>
+<p>Some decisions worth noticing:</p>
+<ul>
+<li><strong>Keywords are found after the fact.</strong> Read a whole word, then check whether it's in the keyword set. That way <code>letter</code> is a name, not <code>let</code> followed by <code>ter</code>.</li>
+<li><strong>Longest match first.</strong> <code>&lt;=</code> is checked before <code>&lt;</code>, otherwise <code>a &lt;= b</code> would lex as <code>&lt;</code> and <code>=</code>. This rule is called <dfn>maximal munch</dfn>.</li>
+<li><strong>A number needs a digit after the dot.</strong> <code>3.</code> followed by a letter shouldn't swallow the dot (handy if you later add methods like <code>3.abs</code>).</li>
+<li><strong>Newlines inside brackets are ignored</strong>, by counting open <code>(</code> and <code>[</code>. So a long call can span several lines. Repeated blank lines collapse to one <code>nl</code>.</li>
+</ul>
+
+<h2>Trying it</h2>
+<textarea class="code" data-lang="quill" data-run>
+bring lexer
+
+class Main:
+    static def main():
+        src = "let x = 3.5 * (y + 2)   # a comment\nprint \"hi\" != x"
+        parts = new List[str]()
+        for t in new Lexer(src).tokenize():
+            parts.add(str(t))
+        print(" ".join(parts))
+</textarea>
+<p>The comment and the spaces vanished, <code>!=</code> is one token, and the newline became an <code>nl</code> token. Here's the token stream for a whole program, one line per source line, with line numbers:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring lexer
+
+class Main:
+    static def main():
+        src = "fn area(w, h) {\n    return w * h\n}\n\n\nprint area(3,\n           4) >= 12\n"
+        line = ""
+        n = 1
+        for t in new Lexer(src).tokenize():
+            if t.line != n:
+                print(str(n) + ": " + line)
+                line = ""
+                n = t.line
+            line += str(t) + "  "
+        print(str(n) + ": " + line)
+</textarea>
+<p>Look at lines 6 and 7: the call to <code>area</code> spans two lines, but there's no <code>nl</code> after <code>3,</code> because we were inside parentheses. And the two blank lines produced nothing.</p>
+
+<div class="quiz"><p>Why does the lexer read a whole word before deciding whether it's a keyword?</p>
+<button>It's faster</button><button data-correct>So names that start with a keyword, like <code>letter</code> or <code>iffy</code>, aren't split up</button><button>Keywords can contain digits</button>
+<p class="why">Maximal munch again: take the longest possible token, then classify it.</p></div>
+
+<h2>Lexer errors</h2>
+<p>Some text can't be tokens at all: a stray <code>@</code>, a string with no closing quote. The lexer throws a <code>PipError</code> carrying the line number:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring lexer
+
+class Main:
+    static def main():
+        for src in ["let a = 1\nlet b = a @ 2", "print \"unfinished\nprint 2", "let ok = (1 +\n 2)"]:
+            try:
+                toks = new Lexer(src).tokenize()
+                print("ok,", toks.size(), "tokens")
+            catch PipError as e:
+                print("error:", e.message)
+</textarea>
+<p>The lexer only knows about characters, so it can't catch <code>let = = 3</code>: every piece is a valid token. Spotting that the <em>arrangement</em> is wrong is the parser's job.</p>
+
+<h2>Hand-written or generated?</h2>
+<p>Tools like <code>lex</code>/<code>flex</code> generate lexers from regular expressions, and for some jobs a regex library is enough. Most production compilers (Quill, Go, Rust, Clang) use hand-written lexers like this one anyway: they're fast, easy to debug, and give the best error messages.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Checking <code>&lt;</code> before <code>&lt;=</code>.</li>
+<li>Forgetting the end-of-input check inside inner loops (strings, comments), which reads past the end.</li>
+<li>Losing line numbers: every token should know where it came from.</li>
+<li>Treating keywords as prefixes.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Count the tokens of each kind in a program and print a little table (how many <code>id</code>, <code>num</code>, <code>op</code>…).</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring lexer
+
+class Main:
+    static def main():
+        counts = new Map[str, int]()
+        for t in new Lexer("let a = 1\nlet b = a * 2 + 3\nprint \"done\"").tokenize():
+            counts[t.kind] = counts.getOr(t.kind, 0) + 1
+        ks = counts.keys()
+        ks.sort()
+        for k in ks:
+            print(k.padRight(4, " "), counts[k])
+</textarea></details></li>
+<li><p>Add escape sequences to strings: <code>\n</code>, <code>\t</code>, <code>\"</code> and <code>\\</code> inside a string should become the real characters.</p></li>
+<li><p>Add the compound operators <code>+=</code> and <code>-=</code> as single tokens. (In lesson 67's parser, <code>x += 1</code> could then mean <code>x = x + 1</code>.)</p></li>
+<li><p>Make the error message for an unexpected character include the column number as well as the line.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does a lexer produce?</summary><p>A list of tokens, each with a kind, its text and its line.</p></details>
+<details><summary>What is maximal munch?</summary><p>Always take the longest token that matches at the current position.</p></details>
+<details><summary>Why are newlines inside parentheses ignored?</summary><p>So expressions can span lines without ending the statement early.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Languages are pipelines: lexer, parser, then an interpreter or compiler.</li>
+<li>The lexer turns characters into tokens and throws away spaces and comments.</li>
+<li>Longest match, keywords checked after reading a word, line numbers kept.</li>
+<li>Next: the parser turns tokens into a tree.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

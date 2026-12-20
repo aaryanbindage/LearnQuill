@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Debugging systematically</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="60-debugging">
+<main><article>
+<h1>Debugging systematically</h1>
+<p class="lede">Everyone writes bugs. What separates experienced programmers is how quickly they find them, and that's a learnable method, not a gift. This lesson turns debugging from staring and guessing into a process: read the evidence, form a hypothesis, test it, and narrow down until the bug has nowhere to hide.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Read compile errors and runtime errors and know what they tell you.</li>
+<li>Use the scientific method: reproduce, hypothesise, test.</li>
+<li>Trace programs with targeted prints and assertions.</li>
+<li>Shrink failing input and bisect code to locate a bug.</li>
+<li>Know which bugs need tools: <code>--check</code>, <code>--sanitize</code>, a debugger.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>Reading the evidence</h2>
+<p>There are three places a bug shows itself, from easiest to hardest:</p>
+<table>
+<tr><th>Kind</th><th>When</th><th>What you get</th></tr>
+<tr><td>Compile error</td><td>before running</td><td>file, line and a message: <code>shop.ql:12: error: unknown name 'totl'</code></td></tr>
+<tr><td>Runtime error</td><td>while running</td><td>an error message and exit code 1: <code>error: list index out of range</code>, or <code>error: uncaught exception: …</code> for errors your code throws</td></tr>
+<tr><td>Wrong answer</td><td>after running</td><td>nothing at all. The program “works”; the result is wrong.</td></tr>
+</table>
+<p>Compile errors are a gift: the compiler has pointed at the line. Read the <em>whole</em> message, and if the line looks fine, look at the line above (an unclosed bracket or missing colon often shows up one line late).</p>
+<textarea class="code" data-lang="quill" data-run data-expect="error">
+class Main:
+    static def main():
+        prices = [120, 450, 80]
+        total = 0
+        for p in prices:
+            total += p
+        print("total:", totl)
+</textarea>
+
+<h3>Runtime errors</h3>
+<p>Quill checks list indexes, <code>null</code> access, string positions and failed conversions at run time. Each becomes an exception with a message saying what was wrong. If nothing catches it, the program stops and prints it:</p>
+<textarea class="code" data-lang="quill" data-run data-expect="crash">
+class Main:
+    static def average(xs: List[int]) -> int:
+        total = 0
+        for i in range(xs.size() + 1):      # off by one
+            total += xs[i]
+        return total / xs.size()
+
+    static def main():
+        print("starting")
+        print(Main.average([4, 8, 6]))
+        print("never printed")
+</textarea>
+<p>The message tells you <em>what</em> (index out of range) but not <em>where</em>. The output before the crash helps: “starting” printed, so the problem is after that. Exceptions you throw yourself should say where and why (lesson 58).</p>
+
+<div class="callout warn"><span class="label">Two errors Quill doesn't catch natively</span><p><strong>Integer division by zero</strong> and <strong>runaway recursion</strong> are checked in this browser course, which stops with “division by zero” or “stack overflow”. A natively compiled program doesn't check them, for speed: dividing by zero gives a meaningless result (or a crash on some processors), and infinite recursion dies with a segmentation fault and no message. Guard divisions whose divisor could be zero, and make sure every recursion has a base case.</p></div>
+<textarea class="code" data-lang="quill" data-run data-expect="crash" data-browser-only>
+class Main:
+    static def countDown(n: int) -> int:
+        return Main.countDown(n - 1)      # no base case!
+
+    static def main():
+        print(Main.countDown(10))
+</textarea>
+
+<h2>The method</h2>
+<ol>
+<li><strong>Reproduce it.</strong> Find input that makes the bug happen every time. A bug you can't reproduce can't be fixed with confidence.</li>
+<li><strong>Read what actually happened</strong>, not what you think happened. Print the real values.</li>
+<li><strong>Form a hypothesis</strong>: “I think <code>count</code> is reset inside the loop.”</li>
+<li><strong>Test it</strong> with a print, an assertion or a small experiment that would prove it wrong.</li>
+<li><strong>Narrow down</strong>, repeat, then fix the cause, not the symptom.</li>
+<li><strong>Add a test</strong> (lesson 59) so the bug can never come back silently.</li>
+</ol>
+
+<h2>Tracing with prints</h2>
+<p>This function should count the words in a sentence, but it's wrong for some inputs:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def countWords(s: str) -> int:
+        count = 0
+        inWord = false
+        for i in range(s.length()):
+            c = s.charAt(i)
+            if c == " ":
+                inWord = false
+            elif not inWord:
+                inWord = true
+                count += 1
+        return count
+
+    static def main():
+        for s in ["hello world", "  spaced   out  ", "one", "", "tabs\tand\tspaces here"]:
+            print("'" + s + "' ->", Main.countWords(s))
+</textarea>
+<p>Tabs aren't spaces, so the last line says 2 words, not 4. A targeted trace shows exactly where the state goes wrong. Print the state at each step, with labels, only around the suspect area:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def countWords(s: str, trace: bool) -> int:
+        count = 0
+        inWord = false
+        for i in range(s.length()):
+            c = s.charAt(i)
+            if c == " ":
+                inWord = false
+            elif not inWord:
+                inWord = true
+                count += 1
+            if trace:
+                shown = c
+                if c == "\t":
+                    shown = "\\t"
+                print("  i=" + str(i), "c='" + shown + "'", "inWord=" + str(inWord), "count=" + str(count))
+        return count
+
+    static def main():
+        Main.countWords("ab\tcd e", true)
+</textarea>
+<p>At <code>c='\t'</code> the state stays <code>inWord=true</code>: the hypothesis “tabs aren't treated as separators” is confirmed. Fix: treat any of space, tab and newline as a separator. Then delete the trace (or keep the flag for next time).</p>
+
+<h2>Assertions: make bugs fail loudly and early</h2>
+<p>A bug that corrupts data in one place and crashes somewhere else is hard to find. An <dfn>assertion</dfn> checks a rule that should always be true, and stops immediately if it isn't, right next to the cause.</p>
+<textarea class="code" data-lang="quill" data-run data-expect="crash">
+class Check:
+    static def that(cond: bool, msg: str):
+        if not cond:
+            throw new Error("assertion failed: " + msg)
+
+class Inventory:
+    stock: Map[str, int]
+    def init(self):
+        self.stock = new Map[str, int]()
+    def add(self, item: str, n: int):
+        self.stock[item] = self.stock.getOr(item, 0) + n
+        Check.that(self.stock[item] >= 0, item + " stock went negative (" + str(self.stock[item]) + ") after add(" + str(n) + ")")
+    def sell(self, item: str, n: int):
+        self.add(item, -n)              # bug: no check that there's enough
+
+class Main:
+    static def main():
+        inv = new Inventory()
+        inv.add("apple", 5)
+        inv.sell("apple", 3)
+        print("apples left:", inv.stock["apple"])
+        inv.sell("apple", 4)
+        print("unreachable")
+</textarea>
+<p>Without the assertion, the stock would quietly become -2 and the bug would surface much later, maybe as a confusing report. With it, the program stops at the exact operation that broke the rule.</p>
+
+<h2>Shrinking the input</h2>
+<p>When a bug only shows up on big input, cut the input down while the bug still happens. A 500-line file that crashes your parser usually has one line that matters. Halve it: does the first half still fail? Keep the failing half and repeat. Ten halvings take 1000 lines to one.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Parser:
+    static def parse(line: str) -> int:      # "name: number" -> number
+        p = line.split(": ")
+        return p[1].toInt()
+
+class Main:
+    static def part(xs: List[str], lo: int, hi: int) -> List[str]:
+        out = new List[str]()
+        for i in range(lo, hi):
+            out.add(xs[i])
+        return out
+
+    static def fails(lines: List[str]) -> bool:
+        try:
+            for l in lines:
+                Parser.parse(l)
+        catch Error as e:
+            return true
+        return false
+
+    static def main():
+        lines = new List[str]()
+        for i in range(64):
+            lines.add("item" + str(i) + ": " + str(i * 3))
+        lines[41] = "item41:123"               # the bad line, somewhere in the middle
+        print("whole input fails?", Main.fails(lines))
+        lo = 0
+        hi = lines.size()                      # the bug is somewhere in lines[lo..hi)
+        steps = 0
+        while hi - lo > 1:
+            mid = (lo + hi) / 2
+            if Main.fails(Main.part(lines, lo, mid)):
+                hi = mid
+            else:
+                lo = mid
+            steps += 1
+        print("found in", steps, "steps: line", lo, "=", lines[lo])
+</textarea>
+<p>This is binary search (lesson 44) applied to debugging. The same idea finds the change that introduced a bug: <code>git bisect</code> binary-searches your commit history, running your test at each step.</p>
+
+<div class="quiz"><p>A program gives the wrong total for a 1000-item file but the right total for small files. What's the best first step?</p>
+<button>Read every line of the code carefully</button><button data-correct>Shrink the input until you find the smallest file that still gives a wrong total</button><button>Rewrite the function</button>
+<p class="why">A tiny failing input usually makes the cause obvious, and becomes a test case.</p></div>
+
+<h2>Explain it to a duck</h2>
+<p>Explaining your code line by line, out loud, to anyone (a colleague, a rubber duck), forces you to say what each line does instead of what you meant it to do. The gap between the two is where bugs live. It works embarrassingly often.</p>
+
+<h2>Bugs that need tools</h2>
+<p>Some bugs leave no message in plain runs. Quill has tools for each:</p>
+<table>
+<tr><th>Symptom</th><th>Tool</th></tr>
+<tr><td>memory keeps growing; objects never freed</td><td><code>quill run --check</code> reports objects alive at exit (lesson 32)</td></tr>
+<tr><td>crashes in <code>unsafe</code> or native code, mysterious corruption</td><td><code>quill run --sanitize address</code> (AddressSanitizer)</td></tr>
+<tr><td>results differ between runs with threads</td><td><code>quill run --sanitize thread</code> finds data races</td></tr>
+<tr><td>a native crash with no message (segmentation fault)</td><td>build with <code>-O0</code> and run under a debugger</td></tr>
+</table>
+<textarea class="code" data-lang="sh">
+# a stack overflow: the sanitizer names the function
+quill run --sanitize address countdown.ql
+# ==59436==ERROR: AddressSanitizer: stack-overflow on address 0x00016cb1fff0
+#     #0 0x000102af2fcc in Main.countDown+0x0 (prog:arm64+0x10000efcc)
+
+# step through a native build in a debugger (lldb on macOS, gdb on Linux)
+quill build -O0 -o countdown countdown.ql
+lldb ./countdown
+(lldb) breakpoint set --name Main.countDown
+(lldb) run
+(lldb) bt          # backtrace: who called whom
+</textarea>
+<p>Method names appear in sanitizer reports and debuggers as <code>Class.method</code>, so stack traces read naturally.</p>
+
+<h2>Common bug patterns</h2>
+<ul>
+<li><strong>Off by one</strong>: <code>&lt;=</code> vs <code>&lt;</code>, <code>size()</code> vs <code>size() - 1</code>. Check the first and last iteration by hand.</li>
+<li><strong>Aliasing</strong>: two variables pointing at the same list or object (lesson 57).</li>
+<li><strong>Integer division</strong>: <code>7 / 2</code> is 3. Convert to <code>float</code> first when you need fractions.</li>
+<li><strong>Stale state</strong>: a variable not reset between loop iterations or between calls.</li>
+<li><strong>Map order</strong>: iterating a map and expecting a particular order. Sort the keys.</li>
+<li><strong>Swallowed exceptions</strong>: an empty <code>catch</code> hiding the real error.</li>
+</ul>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Changing random things until it works. You won't know why, and the bug may come back.</li>
+<li>Fixing the symptom (“if total is negative, set it to 0”) instead of the cause.</li>
+<li>Leaving debug prints in the final code.</li>
+<li>Assuming the bug is in the newest code. Check it, but verify: the evidence decides.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Fix <code>countWords</code> so tabs and newlines also separate words, and write tests including empty strings and strings that are all spaces.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def countWords(s: str) -> int:
+        count = 0
+        inWord = false
+        for i in range(s.length()):
+            c = s.charAt(i)
+            if c == " " or c == "\t" or c == "\n":
+                inWord = false
+            elif not inWord:
+                inWord = true
+                count += 1
+        return count
+
+    static def main():
+        for s in ["tabs\tand\tspaces here", "", "    ", "a\nb"]:
+            print(Main.countWords(s))
+</textarea></details></li>
+<li><p>Fix <code>Inventory.sell</code> so it refuses to sell more than is in stock, with a helpful error message.</p></li>
+<li><p>This function should return the second-largest number but sometimes doesn't. Find the failing input by reasoning about boundaries, then fix it.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def second(xs: List[int]) -> int:
+        best = 0
+        next = 0
+        for x in xs:
+            if x > best:
+                next = best
+                best = x
+        return next
+
+    static def main():
+        print(Main.second([3, 4, 9]), Main.second([1, 2, 3]))
+</textarea>
+<details><summary>Show answer</summary><p>Two bugs. Starting at 0 fails for all-negative lists, and a value between <code>next</code> and <code>best</code> is ignored: <code>[9, 3, 4]</code> gives 0. Start both at the first element (or track “unset”), and add <code>elif x > next and x != best: next = x</code>.</p></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What's the first step in fixing any bug?</summary><p>Reproduce it reliably.</p></details>
+<details><summary>Why add an assertion near where data is changed?</summary><p>So the program stops at the cause instead of failing later somewhere unrelated.</p></details>
+<details><summary>Which tool finds memory corruption in unsafe code?</summary><p><code>quill run --sanitize address</code>.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Read errors fully; compile errors point at the line, runtime errors say what went wrong.</li>
+<li>Reproduce, hypothesise, test, narrow, fix the cause, add a test.</li>
+<li>Trace with labelled prints; enforce rules with assertions.</li>
+<li>Shrink inputs and bisect; use --check, sanitizers and a debugger for silent bugs.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

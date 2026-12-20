@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Numbers in depth: floats, overflow, precision</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="63-floats">
+<main><article>
+<h1>Numbers in depth: floats, overflow, precision</h1>
+<p class="lede">Computers don't store “numbers”; they store patterns of 64 bits. Integers wrap around when they get too big, and floats can't represent 0.1 exactly. Most of the time this doesn't matter. When it does (money, physics, comparisons, very big or very small values), knowing why lets you avoid bugs that look impossible.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>See why <code>0.1 + 0.2 != 0.3</code> and how to compare floats safely.</li>
+<li>Understand how floats are stored and where precision runs out.</li>
+<li>Meet infinity and NaN, and integer overflow.</li>
+<li>Handle money with integer cents, and round and format correctly.</li>
+<li>Reduce error in long sums.</li>
+</ul><p class="time">About 55 minutes.</p></section>
+
+<h2>The famous surprise</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        x = 0.1 + 0.2
+        print("0.1 + 0.2 =", x)
+        print("equal to 0.3?", x == 0.3)
+        print("difference:", x - 0.3)
+</textarea>
+<p>It prints <code>0.3</code>, yet isn't equal to 0.3. Two things are going on. <code>print</code> shows floats rounded to 6 significant digits, which hides the tiny difference. And the difference is real: about 5.5 × 10<sup>-17</sup>.</p>
+
+<h2>Why: binary fractions</h2>
+<p>A <code>float</code> is a 64-bit IEEE 754 double: a sign, an exponent and 52 bits of binary fraction. Just as 1/3 is 0.3333… forever in decimal, 1/10 is 0.000110011001100… forever in binary. It gets cut off after 52 bits, so the stored value of 0.1 is very slightly more than 0.1. Fractions with powers of two below are exact: 0.5, 0.25, 0.375.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def binaryFraction(x: float, bits: int) -> str:
+        s = "0."
+        for i in range(bits):
+            x = x * 2.0
+            if x >= 1.0:
+                s += "1"
+                x -= 1.0
+            else:
+                s += "0"
+        return s
+
+    static def main():
+        for v in [0.5, 0.375, 0.1, 0.2]:
+            print(str(v).padRight(6, " "), Main.binaryFraction(v, 30))
+        print("0.5 + 0.25 == 0.75?", 0.5 + 0.25 == 0.75)
+</textarea>
+
+<h2>Comparing floats</h2>
+<p>Never test computed floats with <code>==</code>. Ask whether they're close enough. An absolute tolerance works for values near 1; a relative tolerance scales with the size of the numbers:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Num:
+    static def close(a: float, b: float) -> bool:
+        diff = (a - b).abs()
+        scale = a.abs().max(b.abs()).max(1.0)
+        return diff <= 0.000000001 * scale       # relative for big values, absolute near 0
+
+class Main:
+    static def main():
+        s = 0.0
+        for i in range(10):
+            s += 0.1
+        print("sum of ten 0.1s == 1.0?", s == 1.0, "  close?", Num.close(s, 1.0))
+        print("big values close?", Num.close(1000000000000.0 + 0.0001, 1000000000000.0))
+        print("1.0 and 1.001 close?", Num.close(1.0, 1.001))
+</textarea>
+
+<div class="quiz"><p>A loop runs <code>while x != 1.0: x += 0.1</code> starting from 0. What happens?</p>
+<button>It stops after 10 steps</button><button data-correct>It may never stop, because x skips past 1.0 without ever equalling it</button><button>Compile error</button>
+<p class="why">After ten additions x is 0.9999999999999999, not 1.0. Loop with an integer counter instead, or compare with <code>&lt;</code>.</p></div>
+
+<h2>Where precision runs out</h2>
+<p>52 fraction bits give about 15–16 significant decimal digits. Beyond that, adding a small number to a big one does nothing at all:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        big = 9007199254740992.0          # 2 to the power 53
+        print("2^53 + 1 == 2^53?", big + 1.0 == big)
+        print("2^53 + 2 == 2^53?", big + 2.0 == big)
+        x = 100000000.0
+        print("100 million + 0.000000001 changes it?", x + 0.000000001 != x)
+        print(2.0 / 3.0 * 3.0 == 2.0, " (sometimes rounding errors cancel out)")
+</textarea>
+<p>This is why a game world far from the origin gets jittery: positions like 10,000,000.001 lose their small fractional parts. And it's why integers up to 2<sup>53</sup> are exact as floats, but bigger ones aren't.</p>
+
+<h2>Infinity and NaN</h2>
+<p>Float operations never crash. Overflow and division by zero produce <code>inf</code>; meaningless results like √-1 produce <code>nan</code> (“not a number”). NaN is contagious (anything involving it is NaN) and isn't even equal to itself:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.math
+
+class Main:
+    static def main():
+        inf = 1.0 / 0.0
+        print(inf, -1.0 / 0.0, inf + 1.0, 1.0 / inf)
+        nan = Math.sqrt(-1.0)
+        print(nan, nan + 1.0, nan == nan, nan.isNaN())
+        print("inf - inf =", inf - inf)
+        avg = 0.0 / 0.0                     # the average of an empty list, done naively
+        print("is that average valid?", not avg.isNaN())
+</textarea>
+<p>A NaN that sneaks into a calculation spreads silently through everything after it. Check inputs, and test with <code>isNaN()</code>, never with <code>== nan</code>.</p>
+
+<h2>Integers: exact, but bounded</h2>
+<p>Quill's <code>int</code> is 64 bits: exact for every whole number from about -9.2 × 10<sup>18</sup> to 9.2 × 10<sup>18</sup>. Past the top it <dfn>wraps around</dfn> to the most negative value, with no error:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        top = 9223372036854775807
+        print("max int:   ", top)
+        print("max int + 1:", top + 1)
+        f = 1
+        for n in range(1, 25):
+            f *= n
+            if n >= 19:
+                print(str(n) + "! =", f)
+</textarea>
+<p>20! fits; 21! wraps around to a wrong (negative-looking) number. If values might get that big, check before multiplying, or work with floats when approximate is fine.</p>
+
+<h3>Division and remainders</h3>
+<textarea class="code" data-lang="quill" data-run>
+bring std.math
+
+class Main:
+    static def main():
+        print("7 / 2 =", 7 / 2, "  -7 / 2 =", -7 / 2, "  (truncates toward zero)")
+        print("7 % 3 =", 7 % 3, "  -7 % 3 =", -7 % 3, "  (takes the sign of the left side)")
+        print("Math.mod(-7, 3) =", Math.mod(-7, 3), "  (always 0..2: good for wrapping)")
+        print("7 / 2.0 =", 7 / 2.0, "  float(7) / 2 =", float(7) / 2)
+        hour = 1
+        print("3 hours before 1 o'clock:", Math.mod(hour - 3, 12))
+</textarea>
+
+<h2>Money: use integer cents</h2>
+<p>Floats can't hold 0.10 exactly, so money in floats drifts by fractions of a cent, and those errors add up across thousands of transactions. Store whole cents (or smaller units) in an <code>int</code>, and only format as dollars when displaying:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def show(cents: int) -> str:
+        sign = ""
+        if cents < 0:
+            sign = "-"
+            cents = -cents
+        return sign + "$" + str(cents / 100) + "." + str(cents % 100).padLeft(2, "0")
+
+    static def main():
+        f = 0.0
+        c = 0
+        for i in range(1000):
+            f += 0.10                     # ten cents as a float
+            c += 10                       # ten cents as an int
+        print("float total:", f, "  exactly 100?", f == 100.0, "  off by", f - 100.0)
+        print("int total:  ", Main.show(c))
+        print(Main.show(-1234), Main.show(5))
+</textarea>
+
+<h2>Rounding and formatting</h2>
+<p><code>round()</code> rounds halves away from zero and returns an <code>int</code>. To round to some decimal places, scale, round and unscale, as <code>Fmt.fixed</code> does below. Watch the last result: 1.005 is really stored as 1.00499999999999989…, so “rounding to 2 places” gives 1.00, not 1.01. When exact decimal rounding matters (money, again), use integers.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Fmt:
+    static def fixed(x: float, places: int) -> str:     # like printf("%.2f")
+        scale = 1
+        for i in range(places):
+            scale *= 10
+        n = (x * scale).round()
+        sign = ""
+        if n < 0:
+            sign = "-"
+            n = -n
+        whole = str(n / scale)
+        if places == 0:
+            return sign + whole
+        return sign + whole + "." + str(n % scale).padLeft(places, "0")
+
+class Main:
+    static def main():
+        print(2.5.round(), (-2.5).round(), 2.4.round(), 3.7.floor(), 3.2.ceil())
+        print(Fmt.fixed(3.14159, 2), Fmt.fixed(2.0, 3), Fmt.fixed(-0.125, 2), Fmt.fixed(1234.5, 0))
+        print("print shows 6 digits:", 3.14159265358979, " fixed(10):", Fmt.fixed(3.14159265358979, 10))
+        print("1.005 to 2 places:", Fmt.fixed(1.005, 2))
+</textarea>
+
+<h2>Long sums: Kahan summation</h2>
+<p>Adding a million small values one at a time loses a little precision at every step. <dfn>Kahan summation</dfn> keeps a running compensation for the lost low bits, and is far more accurate for the same work:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        naive = 0.0
+        sum = 0.0
+        comp = 0.0
+        n = 1000000
+        for i in range(n):
+            naive += 0.1
+            y = 0.1 - comp                 # Kahan: correct the next value
+            t = sum + y
+            comp = (t - sum) - y           # what got lost in that addition
+            sum = t
+        print("naive error:", naive - 100000.0)
+        print("kahan error:", sum - 100000.0)
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li><code>==</code> on computed floats, and float loop counters.</li>
+<li>Money in floats.</li>
+<li>Integer division where a fraction was meant: <code>3 / 4</code> is 0.</li>
+<li>Assuming 64-bit ints can't overflow: factorials, powers and hash calculations can.</li>
+<li>Letting a NaN or infinity spread instead of checking where it came from.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write <code>safeMultiply(a, b)</code> that throws instead of overflowing. (Hint: if <code>a != 0</code> and <code>(a * b) / a != b</code>, it overflowed.)</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def safeMultiply(a: int, b: int) -> int:
+        r = a * b
+        if a != 0 and r / a != b:
+            throw new Error("overflow: " + str(a) + " * " + str(b))
+        return r
+
+    static def main():
+        f = 1
+        try:
+            for n in range(1, 30):
+                f = Main.safeMultiply(f, n)
+        catch Error as e:
+            print(e.message)
+</textarea></details></li>
+<li><p>Split a bill of $100.00 between 3 people in integer cents so the parts add up exactly.</p></li>
+<li><p>Find the smallest positive float <code>eps</code> (halving from 1.0) such that <code>1.0 + eps == 1.0</code>. How many halvings did it take, and why that number?</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        eps = 1.0
+        n = 0
+        while 1.0 + eps != 1.0:
+            eps = eps / 2.0
+            n += 1
+        print(n, "halvings: the 52 fraction bits plus one rounding step")
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why isn't 0.1 stored exactly?</summary><p>It's an infinitely repeating fraction in binary, cut off after 52 bits.</p></details>
+<details><summary>How should you store money?</summary><p>As an integer number of the smallest unit, such as cents.</p></details>
+<details><summary>What happens when an int passes its maximum?</summary><p>It wraps around to the most negative value, with no error.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Floats are binary approximations with about 15–16 significant digits.</li>
+<li>Compare with a tolerance; never loop on float equality.</li>
+<li>inf and NaN don't crash, they spread; check with <code>isNaN()</code>.</li>
+<li>Ints are exact but wrap; money belongs in integer cents.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

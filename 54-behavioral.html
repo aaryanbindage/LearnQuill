@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Behavioural patterns: strategy, observer, command</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="54-behavioral">
+<main><article>
+<h1>Behavioural patterns: strategy, observer, command</h1>
+<p class="lede">Behavioural patterns are about how objects share work and talk to each other. Many languages pass functions around for this. Quill passes small objects that implement one-method interfaces instead, which is just as powerful, and it gives every behaviour a name, fields and a place to live.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Swap algorithms at run time with strategy.</li>
+<li>Notify interested objects of changes with observer (and avoid its leak).</li>
+<li>Turn actions into objects with command, for undo, queues and macros.</li>
+<li>Define the skeleton of an algorithm with template method, and walk structures with visitor.</li>
+</ul><p class="time">About 70 minutes.</p></section>
+
+<h2>Strategy</h2>
+<p>When one part of an algorithm varies, pull it out behind an interface. Sorting by different keys is the classic: one sort routine, many comparison strategies.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Song:
+    title: str
+    artist: str
+    seconds: int
+    plays: int
+    def init(self, t: str, a: str, s: int, p: int):
+        self.title = t
+        self.artist = a
+        self.seconds = s
+        self.plays = p
+
+interface Order:
+    def before(self, a: Song, b: Song) -> bool
+
+class ByTitle < Order:
+    def before(self, a: Song, b: Song) -> bool:
+        return a.title < b.title
+class ByLength < Order:
+    def before(self, a: Song, b: Song) -> bool:
+        return a.seconds < b.seconds
+class MostPlayed < Order:
+    def before(self, a: Song, b: Song) -> bool:
+        return a.plays > b.plays
+
+class Playlist:
+    songs: List[Song]
+    def init(self):
+        self.songs = new List[Song]()
+    def sortBy(self, o: Order):                     # insertion sort using the strategy
+        for i in range(1, self.songs.size()):
+            s = self.songs[i]
+            j = i - 1
+            while j >= 0 and o.before(s, self.songs[j]):
+                self.songs[j + 1] = self.songs[j]
+                j -= 1
+            self.songs[j + 1] = s
+    def show(self, label: str):
+        names = new List[str]()
+        for s in self.songs:
+            names.add(s.title)
+        print(label.padRight(12, " ") + ": " + ", ".join(names))
+
+class Main:
+    static def main():
+        p = new Playlist()
+        p.songs.add(new Song("Zephyr", "Ada", 210, 40))
+        p.songs.add(new Song("Echo", "Bo", 185, 95))
+        p.songs.add(new Song("Monsoon", "Cy", 302, 12))
+        p.songs.add(new Song("Amber", "Di", 240, 60))
+        orders: List[Order] = [new ByTitle(), new ByLength(), new MostPlayed()]
+        labels = ["by title", "by length", "most played"]
+        for i in range(orders.size()):
+            p.sortBy(orders[i])
+            p.show(labels[i])
+</textarea>
+<p>Lesson 51's <code>Discount</code> interface was a strategy too. Whenever you see a growing <code>if kind == …</code> chain choosing an algorithm, think strategy.</p>
+
+<h2>Observer</h2>
+<p>A spreadsheet cell changes, and three charts must update. The cell shouldn't know about charts. With <dfn>observer</dfn>, the subject keeps a list of listeners behind an interface and notifies them all when something happens:</p>
+<textarea class="code" data-lang="quill" data-run>
+interface PriceListener:
+    def priceChanged(self, symbol: str, price: int)
+
+class Ticker:
+    listeners: List[PriceListener]
+    def init(self):
+        self.listeners = new List[PriceListener]()
+    def subscribe(self, l: PriceListener):
+        self.listeners.add(l)
+    def unsubscribe(self, l: PriceListener):
+        i = self.listeners.indexOf(l)
+        if i >= 0:
+            self.listeners.removeAt(i)
+    def update(self, symbol: str, price: int):
+        for l in self.listeners:
+            l.priceChanged(symbol, price)
+
+class Display < PriceListener:
+    def priceChanged(self, symbol: str, price: int):
+        print("  display:", symbol, "is now", price)
+
+class Alert < PriceListener:
+    limit: int
+    def init(self, limit: int):
+        self.limit = limit
+    def priceChanged(self, symbol: str, price: int):
+        if price > self.limit:
+            print("  ALERT:", symbol, "passed", self.limit)
+
+class Main:
+    static def main():
+        t = new Ticker()
+        d = new Display()
+        t.subscribe(d)
+        t.subscribe(new Alert(150))
+        t.update("QUIL", 120)
+        t.update("QUIL", 155)
+        t.unsubscribe(d)
+        print("(display unsubscribed)")
+        t.update("QUIL", 160)
+</textarea>
+<div class="callout warn"><span class="label">The observer leak</span><p>If a listener also keeps a reference to the subject (common: “show the ticker's name”), you have a cycle: the subject's list holds the listener, the listener holds the subject. Neither is freed. Make the listener's pointer back to the subject <code>weak</code>, and remember to <code>unsubscribe</code> listeners you're finished with. Lesson 32's leak-hunting example was exactly this bug.</p></div>
+
+<div class="quiz"><p>What does the subject in the observer pattern know about its listeners?</p>
+<button>Their concrete classes</button><button data-correct>Only that they implement the listener interface</button><button>Nothing at all; they find it themselves</button>
+<p class="why">That's the decoupling: you can add new kinds of listener without touching the subject.</p></div>
+
+<h2>Command</h2>
+<p>Turn each action into an object with <code>execute</code> and <code>undo</code>. Now actions can be stored, queued, logged, replayed, sent across a network, or undone. Every serious editor works this way.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Doc:
+    text: str
+    def init(self):
+        self.text = ""
+
+interface Command:
+    def execute(self, d: Doc)
+    def undo(self, d: Doc)
+    def name(self) -> str
+
+class Append < Command:
+    s: str
+    def init(self, s: str):
+        self.s = s
+    def execute(self, d: Doc):
+        d.text += self.s
+    def undo(self, d: Doc):
+        d.text = d.text.substring(0, d.text.length() - self.s.length())
+    def name(self) -> str:
+        return "append '" + self.s + "'"
+
+class Upper < Command:
+    before: str
+    def execute(self, d: Doc):
+        self.before = d.text
+        d.text = d.text.upper()
+    def undo(self, d: Doc):
+        d.text = self.before
+    def name(self) -> str:
+        return "uppercase"
+
+class Macro < Command:                       # a command made of commands (a composite!)
+    steps: List[Command]
+    def init(self, steps: List[Command]):
+        self.steps = steps
+    def execute(self, d: Doc):
+        for c in self.steps:
+            c.execute(d)
+    def undo(self, d: Doc):
+        i = self.steps.size() - 1
+        while i >= 0:
+            self.steps[i].undo(d)
+            i -= 1
+    def name(self) -> str:
+        return "macro of " + str(self.steps.size())
+
+class Editor:
+    doc: Doc
+    history: List[Command]
+    def init(self):
+        self.doc = new Doc()
+        self.history = new List[Command]()
+    def run(self, c: Command):
+        c.execute(self.doc)
+        self.history.add(c)
+        print("do   " + c.name().padRight(22, " ") + "-> '" + self.doc.text + "'")
+    def undo(self):
+        c = self.history.pop()
+        c.undo(self.doc)
+        print("undo " + c.name().padRight(22, " ") + "-> '" + self.doc.text + "'")
+
+class Main:
+    static def main():
+        e = new Editor()
+        e.run(new Append("hello"))
+        e.run(new Append(" world"))
+        e.run(new Upper())
+        e.undo()
+        steps: List[Command] = [new Append("!"), new Append("!"), new Upper()]
+        e.run(new Macro(steps))
+        e.undo()
+        e.undo()
+</textarea>
+<p>Each command stores what it needs to undo itself (<code>Upper</code> remembers the text before). The macro shows patterns combining: a command made of commands, undone in reverse order.</p>
+
+<h2>Template method</h2>
+<p>An abstract class defines the fixed steps of an algorithm and leaves some steps to subclasses:</p>
+<textarea class="code" data-lang="quill" data-run>
+abstract class Report:
+    def render(self) -> str:                # the template: fixed order of steps
+        return self.header() + "\n" + self.body() + "\n" + self.footer()
+    abstract def header(self) -> str
+    abstract def body(self) -> str
+    def footer(self) -> str:                # a default subclasses may override
+        return "-- end --"
+
+class SalesReport < Report:
+    def header(self) -> str:
+        return "SALES Q3"
+    def body(self) -> str:
+        return "total: 1,204 units"
+
+class AuditReport < Report:
+    def header(self) -> str:
+        return "AUDIT"
+    def body(self) -> str:
+        return "no issues found"
+    def footer(self) -> str:
+        return "signed: auditor"
+
+class Main:
+    static def main():
+        rs: List[Report] = [new SalesReport(), new AuditReport()]
+        for r in rs:
+            print(r.render())
+            print()
+</textarea>
+
+<h2>Visitor</h2>
+<p>You have a fixed set of node types (say, expression nodes) and want to add many operations (evaluate, print, simplify) without editing every node class each time. Each node gets one <code>accept(visitor)</code> method, and each operation is a visitor with one method per node type. You'll see this structure again in the interpreter lessons.</p>
+<textarea class="code" data-lang="quill" data-run>
+interface Visitor:
+    def num(self, n: Num) -> str
+    def add(self, a: Add) -> str
+    def mul(self, m: Mul) -> str
+
+abstract class Expr:
+    abstract def accept(self, v: Visitor) -> str
+
+class Num < Expr:
+    value: int
+    def init(self, v: int):
+        self.value = v
+    def accept(self, v: Visitor) -> str:
+        return v.num(self)
+
+class Add < Expr:
+    l: Expr
+    r: Expr
+    def init(self, l: Expr, r: Expr):
+        self.l = l
+        self.r = r
+    def accept(self, v: Visitor) -> str:
+        return v.add(self)
+
+class Mul < Expr:
+    l: Expr
+    r: Expr
+    def init(self, l: Expr, r: Expr):
+        self.l = l
+        self.r = r
+    def accept(self, v: Visitor) -> str:
+        return v.mul(self)
+
+class Printer < Visitor:
+    def num(self, n: Num) -> str:
+        return str(n.value)
+    def add(self, a: Add) -> str:
+        return "(" + a.l.accept(self) + " + " + a.r.accept(self) + ")"
+    def mul(self, m: Mul) -> str:
+        return m.l.accept(self) + " * " + m.r.accept(self)
+
+class Evaluator < Visitor:
+    def num(self, n: Num) -> str:
+        return str(n.value)
+    def add(self, a: Add) -> str:
+        return str(a.l.accept(self).toInt() + a.r.accept(self).toInt())
+    def mul(self, m: Mul) -> str:
+        return str(m.l.accept(self).toInt() * m.r.accept(self).toInt())
+
+class Main:
+    static def main():
+        e = new Mul(new Add(new Num(2), new Num(3)), new Num(4))
+        print(e.accept(new Printer()), "=", e.accept(new Evaluator()))
+</textarea>
+<p>(Returning <code>str</code> from every visitor is a simplification so one interface fits both; generic interfaces could return different types.)</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Changing the listener list while notifying (a listener unsubscribes itself mid-loop). Loop over a copy.</li>
+<li>Commands that can't undo because they didn't save what they changed.</li>
+<li>Forgetting that each strategy or command object can hold state; that's a feature, use it.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add a <code>ByArtistThenTitle</code> strategy.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill">
+class ByArtistThenTitle < Order:
+    def before(self, a: Song, b: Song) -> bool:
+        if a.artist != b.artist:
+            return a.artist < b.artist
+        return a.title < b.title
+</textarea></details></li>
+<li><p>Add a <code>Delete(n)</code> command that removes the last n characters and can undo itself, and add redo to the editor.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>How does Quill pass “a behaviour” without function values?</summary><p>As an object implementing a small interface: a strategy, listener or command.</p></details>
+<details><summary>What does a command need to support undo?</summary><p>Enough saved state to reverse exactly what <code>execute</code> did.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Strategy: interchangeable algorithms behind an interface.</li>
+<li>Observer: subjects notify listeners; watch for cycles and unsubscribe.</li>
+<li>Command: actions as objects for undo, macros, queues and logs.</li>
+<li>Template method fixes the steps; visitor adds operations over a fixed set of node types.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

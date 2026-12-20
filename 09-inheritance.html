@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inheritance and super</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="09-inheritance">
+<main><article>
+<h1>Inheritance and super</h1>
+<p class="lede">Often one kind of thing is a special case of another: a dog is an animal, a savings account is a bank account. Inheritance lets a class start from another class's fields and methods, then add to them or change them. Combined with virtual methods, it lets one piece of code work with many kinds of object.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Create a subclass with <code>class Child &lt; Parent</code>.</li>
+<li>Override methods, and understand virtual calls (polymorphism).</li>
+<li>Call the parent's constructor and methods with <code>super</code>.</li>
+<li>Know the rules: single inheritance and matching signatures.</li>
+</ul><p class="time">About 50 minutes.</p></section>
+
+<h2>Extending a class</h2>
+<p>Write the parent class after <code>&lt;</code>. The new class, the <dfn>subclass</dfn>, gets every field and method of the parent, the <dfn>superclass</dfn>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Animal:
+    name: str
+
+    def init(self, name: str):
+        self.name = name
+
+    def describe(self) -> str:
+        return self.name + " is an animal"
+
+class Dog < Animal:
+    def fetch(self) -> str:
+        return self.name + " fetches the ball"
+
+class Main:
+    static def main():
+        d = new Dog("Rex")
+        print(d.describe())   # inherited from Animal
+        print(d.fetch())      # Dog's own method
+</textarea>
+<p><code>Dog</code> didn't declare <code>name</code>, <code>init</code> or <code>describe</code>; it inherited them. Because <code>Dog</code> has no constructor of its own, <code>new Dog("Rex")</code> uses the nearest one up the chain: <code>Animal</code>'s.</p>
+<p>A good test for whether inheritance fits is to say it aloud: “a Dog <em>is an</em> Animal” makes sense. “A Car is an Engine” doesn't. A car <em>has</em> an engine, which would be a field.</p>
+
+<h2>Overriding methods</h2>
+<p>A subclass can replace an inherited method by defining one with the same name. This is <dfn>overriding</dfn>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Animal:
+    name: str
+    def init(self, name: str):
+        self.name = name
+    def speak(self) -> str:
+        return "..."
+    def introduce(self) -> str:
+        return self.name + " says " + self.speak()
+
+class Dog < Animal:
+    def speak(self) -> str:
+        return "Woof!"
+
+class Cat < Animal:
+    def speak(self) -> str:
+        return "Meow."
+
+class Main:
+    static def main():
+        print(new Dog("Rex").introduce())
+        print(new Cat("Tom").introduce())
+        print(new Animal("Generic").introduce())
+</textarea>
+<p>Look closely: <code>introduce</code> is written once, in <code>Animal</code>, and calls <code>self.speak()</code>. Yet each animal says its own thing. When a method is called, Quill looks at the object's <em>actual</em> class to decide which version runs. Calls that work this way are <dfn>virtual</dfn>.</p>
+<p>An override must have exactly the same parameter types and return type as the method it replaces. Otherwise the compiler reports an error, because code that calls the method through the parent type would break.</p>
+
+<h2>Polymorphism</h2>
+<p>A variable of type <code>Animal</code> can hold a <code>Dog</code> or a <code>Cat</code>, since a dog is an animal. Calling a method on it runs the right version for the real object. This is called <dfn>polymorphism</dfn> (“many shapes”):</p>
+<textarea class="code" data-lang="quill" data-run>
+class Animal:
+    name: str
+    def init(self, name: str):
+        self.name = name
+    def speak(self) -> str:
+        return "..."
+
+class Dog < Animal:
+    def speak(self) -> str:
+        return "Woof!"
+
+class Cat < Animal:
+    def speak(self) -> str:
+        return "Meow."
+
+class Cow < Animal:
+    def speak(self) -> str:
+        return "Moo."
+
+class Main:
+    static def chorus(a: Animal):
+        print(a.name + ": " + a.speak())
+
+    static def main():
+        pet: Animal = new Dog("Rex")
+        Main.chorus(pet)
+        pet = new Cat("Tom")
+        Main.chorus(pet)
+        Main.chorus(new Cow("Daisy"))
+</textarea>
+<p><code>chorus</code> knows nothing about dogs, cats or cows, yet works with all of them, and with any animal class you add later. That's the big payoff: you can extend a program by adding new classes without changing the code that uses them.</p>
+<div class="quiz"><p>With <code>a: Animal = new Cat("Tom")</code>, which <code>speak</code> runs for <code>a.speak()</code>?</p>
+<button>Animal's, because the variable's type is Animal</button><button data-correct>Cat's, because the object is a Cat</button><button>It's a compile error</button>
+<p class="why">Method calls are virtual: the object's real class decides. The variable's type only decides which methods you're <em>allowed</em> to call.</p></div>
+
+<h2>super: using the parent's version</h2>
+<p>Sometimes an override wants to <em>extend</em> the parent's behaviour rather than replace it. <code>super.method(...)</code> calls the parent class's version directly:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Account:
+    balance: int
+    def deposit(self, amount: int):
+        self.balance += amount
+    def describe(self) -> str:
+        return "balance " + str(self.balance)
+
+class SavingsAccount < Account:
+    rate: int    # percent
+    def addInterest(self):
+        self.deposit(self.balance * self.rate / 100)
+    def describe(self) -> str:
+        return "savings, " + super.describe() + ", rate " + str(self.rate) + "%"
+
+class Main:
+    static def main():
+        s = new SavingsAccount()
+        s.rate = 5
+        s.deposit(1000)
+        s.addInterest()
+        print(s.describe())
+</textarea>
+
+<h3>Constructors and super.init</h3>
+<p>A subclass's <code>init</code> can take different parameters from its parent's. But it does <strong>not</strong> run the parent's <code>init</code> automatically: call <code>super.init(...)</code> yourself, usually as the first line:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Shape:
+    name: str
+    def init(self, name: str):
+        self.name = name
+    def area(self) -> float:
+        return 0.0
+    def toString(self) -> str:
+        return self.name + " with area " + str(self.area())
+
+class Rect < Shape:
+    w: float
+    h: float
+    def init(self, w: float, h: float):
+        super.init("rectangle")
+        self.w = w
+        self.h = h
+    def area(self) -> float:
+        return self.w * self.h
+
+class Square < Rect:
+    def init(self, side: float):
+        super.init(side, side)
+        self.name = "square"
+
+class Main:
+    static def main():
+        print(new Rect(2, 3))
+        print(new Square(4))
+</textarea>
+<p>The chain goes <code>Square</code> → <code>Rect</code> → <code>Shape</code>. Each <code>init</code> sets up its own part and hands the rest up to its parent. Forgetting <code>super.init</code> is a common bug: the parent's fields simply stay empty.</p>
+
+<h2>The rules</h2>
+<ul>
+<li><strong>Single inheritance:</strong> a class extends at most one class. (In Lesson 11 you'll meet interfaces, which a class can have many of.)</li>
+<li>Overrides must match the parent method's parameter and return types exactly.</li>
+<li><code>init</code> isn't virtual and isn't inherited “by signature”: each class can choose its own constructor parameters.</li>
+<li>Inheritance can't go in a circle (<code>A &lt; B</code> and <code>B &lt; A</code>).</li>
+</ul>
+
+<div class="callout tip"><span class="label">Don't overdo it</span>
+<p>Deep inheritance trees (A &lt; B &lt; C &lt; D &lt; E) get hard to follow, because to understand one class you must read all its ancestors. Keep hierarchies shallow, and prefer giving a class a field of another class (“has a”) when “is a” doesn't really fit.</p></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Make a <code>Vehicle</code> class with a <code>wheels()</code> method returning 0 and a <code>describe()</code> method that uses it. Add <code>Car</code> (4 wheels) and <code>Bike</code> (2 wheels) subclasses that override <code>wheels()</code>. Describe one of each through a <code>Vehicle</code> variable.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Vehicle:
+    def wheels(self) -> int:
+        return 0
+    def describe(self) -> str:
+        return "a vehicle with " + str(self.wheels()) + " wheels"
+
+class Car < Vehicle:
+    def wheels(self) -> int:
+        return 4
+
+class Bike < Vehicle:
+    def wheels(self) -> int:
+        return 2
+
+class Main:
+    static def main():
+        v: Vehicle = new Car()
+        print(v.describe())
+        v = new Bike()
+        print(v.describe())
+</textarea></details></li>
+<li><p>Add an <code>Employee</code> class with <code>name</code> and a <code>pay()</code> method returning 2000. Make <code>Manager &lt; Employee</code> whose <code>pay()</code> returns the employee pay plus a 500 bonus, using <code>super</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Employee:
+    name: str
+    def init(self, name: str):
+        self.name = name
+    def pay(self) -> int:
+        return 2000
+
+class Manager < Employee:
+    def pay(self) -> int:
+        return super.pay() + 500
+
+class Main:
+    static def main():
+        print(new Employee("Sam").pay())
+        print(new Manager("Ana").pay())
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does <code>class B &lt; A</code> give <code>B</code>?</summary><p>All of <code>A</code>'s fields and methods. <code>B</code> can add more and override methods.</p></details>
+<details><summary>What decides which override runs: the variable's type or the object's class?</summary><p>The object's actual class. Calls are virtual.</p></details>
+<details><summary>Does a subclass <code>init</code> run the parent's <code>init</code> automatically?</summary><p>No. Call <code>super.init(...)</code> yourself.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>class Child &lt; Parent</code> inherits fields and methods; use it for “is a” relationships.</li>
+<li>Overriding replaces a method; calls are virtual, so the real object's version runs (polymorphism).</li>
+<li><code>super.method()</code> calls the parent's version; <code>super.init(...)</code> runs the parent's constructor.</li>
+<li>One superclass per class; overrides must match signatures exactly.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

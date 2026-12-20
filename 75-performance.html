@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Performance: measure, then optimise</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="75-performance">
+<main><article>
+<h1>Performance: measure, then optimise</h1>
+<p class="lede">Fast code comes from a method, not from tricks: measure, find the one place that matters, fix it, measure again. This lesson walks through that method with real measurements of compiled Quill, including a few results that surprised even the person writing it. One of them is a slow spot in Quill's own standard library.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Benchmark honestly: repeat runs, take the best, watch for the optimiser.</li>
+<li>Profile to find where time actually goes.</li>
+<li>Fix algorithmic problems first: quadratic string building, repeated work.</li>
+<li>Understand constant-factor costs: allocation, memory layout, the CPU cache.</li>
+<li>Know what <code>-O2</code> can and can't do for you.</li>
+</ul><p class="time">About 70 minutes.</p></section>
+
+<h2>The method</h2>
+<ol>
+<li><strong>Decide if it's slow.</strong> Faster than needed is fast enough. Optimised code is usually longer and harder to change.</li>
+<li><strong>Measure</strong> the real program on realistic input.</li>
+<li><strong>Profile</strong> to find the hot spot. It's rarely where you'd guess.</li>
+<li><strong>Fix the algorithm</strong> first (lesson 36): O(n²) → O(n log n) beats any amount of tuning.</li>
+<li><strong>Then constant factors</strong>: allocation, memory layout, unnecessary work.</li>
+<li><strong>Measure again</strong>, and keep the change only if it helped.</li>
+</ol>
+
+<h2>Benchmarking honestly</h2>
+<p>All timings in this lesson come from <code>quill build -O2</code> on an Apple Silicon Mac, using the best of 5 runs. Why the best? Everything that disturbs a run (other programs, a cold disk cache, the CPU changing speed) only makes it slower, so the minimum is the most repeatable number. Before taking the best of 5, the first measurements in this lesson varied by 2–3× from run to run.</p>
+<textarea class="code" data-lang="sh">
+quill build -O2 -o bench bench.ql
+for i in 1 2 3 4 5; do /usr/bin/time -p ./bench > /dev/null; done 2>&1 | grep real
+# real 0.36
+# real 0.34
+# real 0.35   → report 0.34
+</textarea>
+<div class="callout warn"><span class="label">The optimiser can delete your benchmark</span><p>Summing a 2-million-element array 100 times took 0.32 s at <code>-O0</code> and <strong>0.01 s</strong> at <code>-O2</code>. The optimiser didn't make the loop 30× faster; it saw that all 100 passes produce the same sum and did most of the work once, then vectorised the rest. Benchmarks must do work whose results are used and that the compiler can't predict: vary the data each pass, and print or check the result.</p></div>
+
+<h2>Algorithms first: a quadratic surprise</h2>
+<p>Building a long string piece by piece is common: output, HTML, CSV. Here's building a string of n pieces three ways:</p>
+<table>
+<tr><th>Pieces</th><th><code>s += piece</code> in a loop</th><th><code>"".join(parts)</code></th><th>divide-and-conquer join</th></tr>
+<tr><td>20,000</td><td>0.11 s</td><td>0.11 s</td><td>–</td></tr>
+<tr><td>400,000</td><td>2.92 s</td><td>5.78 s</td><td>0.12 s</td></tr>
+<tr><td>1,600,000</td><td>45.4 s</td><td><strong>128.7 s</strong></td><td><strong>0.15 s</strong></td></tr>
+</table>
+<p>Four times the pieces, sixteen times the time: the signature of O(n²). <code>s += piece</code> copies the whole string so far on every step, so the total copying is 1 + 2 + … + n. That's well known. The surprise is <code>join</code>, which in most languages is the cure. In today's Quill, <code>str.join</code> (in <code>std/primitives.ql</code>) is written as a loop of <code>out = out + item</code>, so it's quadratic too, and slower still because it also appends the separator. Reading library source is part of performance work.</p>
+<p>The fix uses only concatenation, applied cleverly: join the two halves separately, then concatenate them. Each character is copied once per level of the recursion, and there are log₂ n levels, so the total is O(n log n). You can count the copying without a clock:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Join:
+    copied: int                                  # characters copied by concatenation
+
+    def naive(self, parts: List[str]) -> str:
+        out = ""
+        for p in parts:
+            self.copied += out.length() + p.length()  # a + b copies both
+            out = out + p
+        return out
+
+    def split(self, parts: List[str], lo: int, hi: int) -> str:
+        if hi - lo == 0:
+            return ""
+        if hi - lo == 1:
+            return parts[lo]
+        mid = (lo + hi) / 2
+        a = self.split(parts, lo, mid)
+        b = self.split(parts, mid, hi)
+        self.copied += a.length() + b.length()
+        return a + b
+
+class Main:
+    static def main():
+        for n in [1000, 4000, 16000]:
+            parts = new List[str]()
+            for i in range(n):
+                parts.add("ab")
+            j1 = new Join()
+            s1 = j1.naive(parts)
+            j2 = new Join()
+            s2 = j2.split(parts, 0, n)
+            print(str(n).padLeft(6, " "), "pieces: naive copies", str(j1.copied).padLeft(11, " "), "  split copies", str(j2.copied).padLeft(8, " "), "  same result:", s1 == s2)
+</textarea>
+<p>Naive copying grows 16× for each 4× more pieces; the split version grows about 4.7×. At 1.6 million pieces, that's the difference between two minutes and a sixth of a second.</p>
+
+<h2>Repeated work: memoise it</h2>
+<p>The other big algorithmic win is not doing the same work twice. Lesson 47's dynamic programming is this idea; here's the simplest form, a cache in front of an expensive pure function:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Paths:                                     # ways to walk a grid moving right or down
+    calls: int
+    memo: Map[str, int]
+    def init(self):
+        self.memo = new Map[str, int]()
+    def slow(self, r: int, c: int) -> int:
+        self.calls += 1
+        if r == 0 or c == 0:
+            return 1
+        return self.slow(r - 1, c) + self.slow(r, c - 1)
+    def fast(self, r: int, c: int) -> int:
+        self.calls += 1
+        if r == 0 or c == 0:
+            return 1
+        k = str(r) + "," + str(c)
+        if not self.memo.has(k):
+            self.memo[k] = self.fast(r - 1, c) + self.fast(r, c - 1)
+        return self.memo[k]
+
+class Main:
+    static def main():
+        a = new Paths()
+        b = new Paths()
+        print("slow:", a.slow(11, 11), "in", a.calls, "calls")
+        print("fast:", b.fast(11, 11), "in", b.calls, "calls")
+</textarea>
+
+<div class="quiz"><p>Doubling the input makes a program take about four times as long. What does that suggest?</p>
+<button>The machine is overloaded</button><button data-correct>The algorithm is quadratic: look for work repeated inside a loop</button><button>The optimiser is off</button>
+<p class="why">Time ∝ n² gives 4× for 2×. Check how the time grows with size before tuning anything.</p></div>
+
+<h2>Profiling</h2>
+<p>A <dfn>sampling profiler</dfn> stops the program thousands of times a second and records which function it was in. Functions that appear often are where time goes. On macOS, <code>sample</code> is built in; on Linux, <code>perf</code>. Quill methods appear as <code>Class.method</code>.</p>
+<textarea class="code" data-lang="sh">
+quill build -O2 -o vm vm_bench.ql
+./vm &amp;  sample $! 1 -file profile.txt          # macOS
+# perf record ./vm  &amp;&amp;  perf report             # Linux
+
+# Sort by top of stack:
+#   List[int].get     36      ← 24% fetching bytecode from a List
+#   VM.run            30
+#   _tlv_get_addr     18
+#   VM.push           14
+#   strcmp            14      ← comparing kind == "num" strings
+</textarea>
+<p>That's the real profile from lesson 70's VM. Neither hot spot was in the instruction logic everyone would guess at; fixing those two lines made the VM 2.2× faster. Reordering the dispatch chain, the “obvious” optimisation, changed nothing.</p>
+
+<h2>Constant factors</h2>
+<p>Once the algorithm is right, these are the big costs in compiled Quill:</p>
+<table>
+<tr><th>Experiment (-O2, best of 5)</th><th>Time</th><th>Lesson</th></tr>
+<tr><td>100 million loop iterations, <code>new</code> object each time</td><td>1.72 s</td><td rowspan="2">Allocation (plus the reference counting that goes with it) is expensive. Reuse objects in hot loops; keep numbers in local variables.</td></tr>
+<tr><td>same, reusing one object</td><td>0.34 s</td></tr>
+<tr><td>3000×3000 grid summed row by row, 30 times</td><td>0.03 s</td><td rowspan="2">Memory is read in cache lines. Visit it in the order it's laid out: consecutive addresses are fast, and the compiler can vectorise them too.</td></tr>
+<tr><td>same grid summed column by column</td><td>0.87 s</td></tr>
+<tr><td>2 million values, 100 passes, linked list (-O0)</td><td>0.85 s</td><td rowspan="2">Following pointers jumps around memory; arrays are contiguous. (At -O2 the array loop was optimised away entirely, see above.)</td></tr>
+<tr><td>same values in an <code>Array[int]</code> (-O0)</td><td>0.32 s</td></tr>
+</table>
+<p>The grid result is worth understanding. <code>a[y * n + x]</code> with <code>x</code> in the inner loop reads neighbouring memory; <code>a[x * n + y]</code> jumps 24 KB each step, so nearly every read misses the CPU cache and waits for main memory. Same algorithm, same number of operations, 29× slower.</p>
+<textarea class="code" data-lang="quill">
+# fast: the inner loop walks along a row, through consecutive addresses
+for y in range(n):
+    for x in range(n):
+        total += a[y * n + x]
+
+# slow: the inner loop jumps a whole row (n elements) every step
+for y in range(n):
+    for x in range(n):
+        total += a[x * n + y]
+</textarea>
+
+<h2>What <code>-O2</code> does and doesn't do</h2>
+<p><code>-O2</code> runs LLVM's optimisations (lesson 29): keeping values in registers, inlining small methods, removing repeated work, vectorising simple loops. It often gives 2–5× over <code>-O0</code>. But counting primes by trial division took 0.47 s at <code>-O0</code> and 0.50 s at <code>-O2</code>: the loop is dominated by integer division, which takes the same time however clever the code around it is. The optimiser can't change your algorithm, your memory layout or your allocations. Those are your job.</p>
+
+<h2>Know when to stop</h2>
+<ul>
+<li>Optimise the 5% of code where the time goes; keep the other 95% simple.</li>
+<li>Keep the slow, obvious version as a test oracle (lesson 59's property tests) when you write a fast one.</li>
+<li>Write down the measurement that justified each optimisation, in a comment or commit message, so nobody “simplifies” it away later, and so you can re-check it when things change.</li>
+</ul>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Optimising without measuring, or measuring once.</li>
+<li>Benchmarks whose result is unused, so the compiler deletes the work.</li>
+<li>Micro-tuning a quadratic algorithm instead of replacing it.</li>
+<li>Comparing timings from <code>quill run</code> (which includes compiling) with timings of built programs.</li>
+<li>Trusting folklore (“join is always fast”) over measurement.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write a <code>StrBuilder</code> class with <code>add(s)</code> and <code>build()</code> that uses the divide-and-conquer join internally, and use it to build a 100,000-line CSV. Build it natively and compare with <code>+=</code>.</p></li>
+<li><p>Fix Quill's <code>str.join</code> in your own copy of <code>std/primitives.ql</code> using the same idea, and measure the 1.6-million-piece case before and after.</p></li>
+<li><p>Measure a <code>Map[int, int]</code> lookup against an <code>Array[int]</code> index for dense keys 0..1,000,000. Make sure the benchmark's result is printed.</p></li>
+<li><p>Profile one of your own earlier projects with <code>sample</code> or <code>perf</code>. Where does the time go? Is it where you guessed?</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why report the best of several runs?</summary><p>Interference only adds time, so the minimum is the most repeatable measure of the code itself.</p></details>
+<details><summary>Why is <code>s += piece</code> in a loop quadratic?</summary><p>Each step copies the whole string built so far.</p></details>
+<details><summary>Why is column-by-column traversal of a row-major grid slow?</summary><p>Each access jumps far in memory, missing the cache, and the loop can't be vectorised.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Measure, profile, fix the algorithm, then constant factors, then measure again.</li>
+<li>Beware noise and the optimiser deleting work.</li>
+<li>Quadratic string building is common; in Quill even <code>join</code> needs care today.</li>
+<li>Allocation and memory layout dominate constant factors; <code>-O2</code> can't fix them.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

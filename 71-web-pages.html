@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Generating web pages with std.web</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="71-web-pages">
+<main><article>
+<h1>Generating web pages with std.web</h1>
+<p class="lede">Web pages are text in a language called HTML. Any program that can build strings can build web pages, and generating them from code means loops, data and reusable pieces instead of copy-and-paste. Quill's <code>std.web</code> gives you a small, safe way to do it: you build a tree of elements, and it renders correct, escaped HTML.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Learn just enough HTML to read what you generate.</li>
+<li>Build element trees with <code>Html</code> and <code>Element</code>.</li>
+<li>See why escaping matters, with a real injection attack.</li>
+<li>Turn data into lists and tables.</li>
+<li>Make reusable components as Quill classes.</li>
+</ul><p class="time">About 55 minutes.</p></section>
+
+<h2>HTML in one minute</h2>
+<p>HTML marks up text with <dfn>tags</dfn>. An <dfn>element</dfn> is an opening tag, content, and a closing tag: <code>&lt;p&gt;Hello&lt;/p&gt;</code> is a paragraph. Elements nest, forming a tree, and can carry <dfn>attributes</dfn> like <code>class</code> (for styling) or <code>href</code> (a link's target). A few you'll use constantly:</p>
+<table>
+<tr><th>Tag</th><th>Meaning</th></tr>
+<tr><td><code>h1</code> … <code>h3</code></td><td>headings, biggest first</td></tr>
+<tr><td><code>p</code></td><td>a paragraph</td></tr>
+<tr><td><code>a href="…"</code></td><td>a link</td></tr>
+<tr><td><code>ul</code> / <code>li</code></td><td>a bulleted list and its items</td></tr>
+<tr><td><code>table</code> <code>tr</code> <code>th</code> <code>td</code></td><td>a table, rows, header cells, data cells</td></tr>
+<tr><td><code>div</code> / <code>span</code></td><td>generic boxes (block and inline) to group and style things</td></tr>
+<tr><td><code>img src="…" alt="…"</code></td><td>an image (no closing tag)</td></tr>
+</table>
+<p>The browser turns this tree into what you see; CSS (a separate file of style rules) decides how it looks.</p>
+
+<h2>Building elements</h2>
+<p><code>Html</code> has a static method per common tag. Each returns an <code>Element</code>, whose methods (<code>cls</code>, <code>id</code>, <code>attr</code>, <code>add</code>, <code>text</code>) return the element itself, so calls chain: the builder pattern from lesson 52. <code>render()</code> produces the HTML text.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.web
+
+class Main:
+    static def main():
+        card = Html.div().cls("card").id("intro")
+        card.add(Html.h2("Quill"))
+        card.add(Html.p("A small language that compiles to native code."))
+        card.add(Html.a("https://example.com/quill", "Read more").attr("target", "_blank"))
+        print(card.render())
+</textarea>
+<p>Because you build a tree of objects rather than gluing strings, you can't forget a closing tag or close them in the wrong order: <code>render</code> writes them all correctly.</p>
+
+<h2>Escaping: the most important rule</h2>
+<p>Suppose a page shows comments that visitors typed. Gluing their text into HTML by hand is a disaster waiting to happen:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.web
+
+class Main:
+    static def main():
+        comment = "Nice post! <script>sendCookiesTo('evil.example')</script>"
+        unsafe = "<p>" + comment + "</p>"
+        print("glued by hand: " + unsafe)
+        print("with std.web:  " + Html.p(comment).render())
+</textarea>
+<p>The hand-glued version contains a real <code>&lt;script&gt;</code> tag: every visitor's browser would run the attacker's code. This is <dfn>cross-site scripting</dfn> (XSS), one of the most common security bugs on the web. <code>std.web</code> escapes all text and attribute values, turning <code>&lt;</code> into <code>&amp;lt;</code> and so on, so the comment is displayed as text, never run.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.web
+
+class Main:
+    static def main():
+        print(Html.escape("Tom & Jerry's <b>\"best\"</b> episode"))
+        link = Html.a("/search?q=\" onmouseover=\"alert(1)", "search")
+        print(link.render())
+        trusted = Html.div().raw("<em>markup I wrote myself</em>")
+        print(trusted.render())
+</textarea>
+<div class="callout warn"><span class="label">raw() is the escape hatch</span><p><code>raw(html)</code> inserts HTML without escaping. Use it only for markup you wrote yourself, never for anything that came from a user, a file or a network.</p></div>
+
+<div class="quiz"><p>A username is <code>&lt;img src=x onerror=alert(1)&gt;</code>. What does <code>Html.span(username).render()</code> show in the browser?</p>
+<button>A broken image, and an alert box</button><button data-correct>The text <code>&lt;img src=x onerror=alert(1)&gt;</code>, harmlessly</button><button>Nothing</button>
+<p class="why"><code>span(text)</code> escapes its text, so the browser displays the characters instead of interpreting them as a tag.</p></div>
+
+<h2>Pages from data</h2>
+<p>Here's where code beats hand-written HTML. Lists and tables come straight from Quill collections, so a page can show a hundred rows as easily as three:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.web
+
+class Planet:
+    name: str
+    moons: int
+    au: float
+    def init(self, name: str, moons: int, au: float):
+        self.name = name
+        self.moons = moons
+        self.au = au
+
+class Main:
+    static def main():
+        planets = [new Planet("Mercury", 0, 0.39), new Planet("Earth", 1, 1.0), new Planet("Mars", 2, 1.52), new Planet("Jupiter", 95, 5.2)]
+        rows = new List[List[str]]()
+        for p in planets:
+            rows.add([p.name, str(p.moons), str(p.au)])
+        table = Html.table(["Planet", "Moons", "Distance (AU)"], rows).cls("data")
+        print(table.render())
+
+        withMoons = new List[str]()
+        for p in planets:
+            if p.moons > 0:
+                withMoons.add(p.name + " (" + str(p.moons) + ")")
+        print(Html.ul(withMoons).render())
+</textarea>
+
+<h2>Components</h2>
+<p>A <dfn>component</dfn> is a reusable piece of page: a product card, a navigation bar, a badge. In Quill a component is just a class with a method that returns an <code>Element</code>. Components can contain other components, so a page is built like a composite (lesson 53).</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.web
+
+class Badge:
+    static def of(text: str, kind: str) -> Element:
+        return Html.span(text).cls("badge badge-" + kind)
+
+class ProductCard:
+    name: str
+    cents: int
+    stock: int
+    def init(self, name: str, cents: int, stock: int):
+        self.name = name
+        self.cents = cents
+        self.stock = stock
+
+    def render(self) -> Element:
+        card = Html.div().cls("product")
+        card.add(Html.h3(self.name))
+        card.add(Html.p("$" + str(self.cents / 100) + "." + str(self.cents % 100).padLeft(2, "0")).cls("price"))
+        if self.stock == 0:
+            card.add(Badge.of("sold out", "grey"))
+        elif self.stock < 5:
+            card.add(Badge.of("only " + str(self.stock) + " left", "warn"))
+        buy = Html.button("Add to cart").attr("data-product", self.name)
+        if self.stock == 0:
+            buy.flag("disabled")
+        card.add(buy)
+        return card
+
+class Main:
+    static def main():
+        grid = Html.div().cls("grid")
+        for p in [new ProductCard("Quill mug", 1299, 12), new ProductCard("Sticker pack", 499, 3), new ProductCard("Hoodie", 4500, 0)]:
+            grid.add(p.render())
+        print(grid.render())
+</textarea>
+<p>Look at the hoodie's button: <code>flag("disabled")</code> adds an attribute with no value. And because element methods change the element and return it, you can build one, then add to it conditionally, as with <code>buy</code>. The <code>data-product</code> attribute is a common trick for passing information to the page's JavaScript.</p>
+
+<h2>A complete page</h2>
+<p><code>Html.document(title, head, body)</code> wraps everything in the boilerplate every page needs (the doctype, character set, viewport for phones). <code>head</code> is where stylesheets and scripts go:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.web
+
+class Main:
+    static def main():
+        body = Html.el("main").add(Html.h1("Reading list")).add(Html.ul(["Structure and Interpretation of Computer Programs", "Crafting Interpreters", "The C Programming Language"]))
+        head = Html.stylesheet("style.css") + Html.script("app.js")
+        print(Html.document("My reading list", head, body.render()))
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Building HTML by string concatenation with data in it: use elements so everything is escaped.</li>
+<li>Using <code>raw()</code> for convenience on untrusted text.</li>
+<li>Giving two elements the same <code>id</code>; ids must be unique on a page (use <code>cls</code> for groups).</li>
+<li>Forgetting <code>alt</code> text on images: screen readers need it.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write a <code>Nav</code> component that takes a list of page names and the current page, and renders links, with <code>class="active"</code> on the current one.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring std.web
+
+class Nav:
+    static def of(pages: List[str], current: str) -> Element:
+        nav = Html.el("nav")
+        for p in pages:
+            link = Html.a(p.lower() + ".html", p)
+            if p == current:
+                link.cls("active")
+            nav.add(link)
+        return nav
+
+class Main:
+    static def main():
+        print(Nav.of(["Home", "Blog", "About"], "Blog").render())
+</textarea></details></li>
+<li><p>Render a multiplication table (1 to 9) as an HTML table, using <code>Html.table</code>.</p></li>
+<li><p>Write a <code>Calendar.month(days, startWeekday)</code> component that renders a month as a 7-column table.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why build elements instead of concatenating strings?</summary><p>Tags are always closed correctly, and all text and attributes are escaped automatically.</p></details>
+<details><summary>What is XSS?</summary><p>Cross-site scripting: untrusted text inserted into a page as HTML, so a browser runs an attacker's code.</p></details>
+<details><summary>What's a component, in Quill terms?</summary><p>A class or method that returns an <code>Element</code>, reusable across pages.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>HTML is a tree of elements with attributes.</li>
+<li><code>Html</code> builds <code>Element</code>s; <code>render()</code> writes correct HTML.</li>
+<li>Text is escaped automatically; <code>raw()</code> is for your own markup only.</li>
+<li>Data becomes lists and tables; components make pages from reusable classes.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

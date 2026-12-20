@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Public, private and protected</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="10-access">
+<main><article>
+<h1>Public, private and protected</h1>
+<p class="lede">A class is a promise: “use me through these methods and I'll keep my data correct”. That promise only holds if other code can't reach in and change the data directly. Access modifiers let the compiler enforce it.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Hide fields and helper methods with <code>private</code>.</li>
+<li>Share members with subclasses only, using <code>protected</code>.</li>
+<li>Understand encapsulation and why it makes programs safer.</li>
+<li>Use a private constructor to control how objects are made.</li>
+</ul><p class="time">About 35 minutes.</p></section>
+
+<h2>The problem</h2>
+<p>Remember the bank account from Lesson 8? Its <code>withdraw</code> method refused to go below zero. But nothing stopped other code from writing <code>a.balance = -1000000</code> and bypassing the rule entirely:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Account:
+    balance: int
+    def withdraw(self, amount: int) -> bool:
+        if amount > self.balance:
+            return false
+        self.balance -= amount
+        return true
+
+class Main:
+    static def main():
+        a = new Account()
+        a.balance = -1000000     # nothing stops this!
+        print(a.balance)
+</textarea>
+
+<h2>private</h2>
+<p>Put <code>private</code> before a field or method, and only code inside that class can use it:</p>
+<textarea class="code" data-lang="quill" data-run data-expect="error">
+class Account:
+    private balance: int
+
+    def deposit(self, amount: int):
+        if amount > 0:
+            self.balance += amount
+
+    def withdraw(self, amount: int) -> bool:
+        if amount <= 0 or amount > self.balance:
+            return false
+        self.balance -= amount
+        return true
+
+    def getBalance(self) -> int:
+        return self.balance
+
+class Main:
+    static def main():
+        a = new Account()
+        a.deposit(500)
+        a.balance = -1000000     # compile error: balance is private
+</textarea>
+<p>Now the compiler refuses. The only ways to change the balance are <code>deposit</code> and <code>withdraw</code>, which check the rules. Other code can still <em>read</em> the balance through <code>getBalance()</code>. A method like this that just returns a field is often called a <dfn>getter</dfn>. Delete the last line of <code>main</code>, add <code>print(a.getBalance())</code>, and run it.</p>
+<p>Hiding data behind methods like this is called <dfn>encapsulation</dfn>. It means:</p>
+<ul>
+<li><strong>The rules live in one place.</strong> If balances must never be negative, only the class's own methods need checking.</li>
+<li><strong>You can change the inside later.</strong> Store the balance in a different way, and as long as the public methods behave the same, no other code needs to change.</li>
+</ul>
+<p>Members without a modifier are <code>public</code>: usable from anywhere. You can write <code>public</code> explicitly if you want to be clear.</p>
+
+<h3>Private helper methods</h3>
+<p>Methods can be private too. They're helpers for the class's own use, not part of its promise to the outside world:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Password:
+    private hash: int
+
+    def init(self, text: str):
+        self.hash = self.scramble(text)
+
+    def matches(self, attempt: str) -> bool:
+        return self.scramble(attempt) == self.hash
+
+    private def scramble(self, s: str) -> int:
+        h = 7
+        for i in range(s.length()):
+            h = h * 31 + s.byteAt(i)
+        return h
+
+class Main:
+    static def main():
+        p = new Password("open sesame")
+        print(p.matches("open sesame"), p.matches("let me in"))
+</textarea>
+<p>(This scramble is only an illustration: never store real passwords like this. Lesson 19 shows <code>std.crypto</code>, which does it properly.)</p>
+
+<h2>private means this class only</h2>
+<p>Private members are hidden even from subclasses:</p>
+<textarea class="code" data-lang="quill" data-run data-expect="error">
+class Base:
+    private secret: int
+
+class Child < Base:
+    def peek(self) -> int:
+        return self.secret     # error: private to Base
+
+class Main:
+    static def main():
+        print(new Child().peek())
+</textarea>
+
+<h2>protected: for the family</h2>
+<p><code>protected</code> sits in between: usable in the class that declares it <em>and</em> in its subclasses, but nowhere else. It's for things subclasses need to build on, that outside code shouldn't touch:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Shape:
+    protected label: str
+
+    def describe(self) -> str:
+        return self.label + " with area " + str(self.area())
+
+    protected def area(self) -> int:
+        return 0
+
+class Square < Shape:
+    side: int
+    def init(self, side: int):
+        self.side = side
+        self.label = "square"         # fine: Square is a subclass
+    protected def area(self) -> int:
+        return self.side * self.side
+
+class Main:
+    static def main():
+        s = new Square(3)
+        print(s.describe())
+        # print(s.label) would not compile: protected
+</textarea>
+<p>Protected methods are virtual, like public ones, so the subclass's <code>area</code> is the one <code>describe</code> calls. An override may stay protected or become public, but a subclass can never make an inherited public method less visible.</p>
+
+<table>
+<tr><th>Modifier</th><th>Usable in the class</th><th>In subclasses</th><th>Everywhere else</th></tr>
+<tr><td><code>public</code> (default)</td><td>✓</td><td>✓</td><td>✓</td></tr>
+<tr><td><code>protected</code></td><td>✓</td><td>✓</td><td>✗</td></tr>
+<tr><td><code>private</code></td><td>✓</td><td>✗</td><td>✗</td></tr>
+</table>
+
+<h2>Private constructors</h2>
+<p>Making <code>init</code> private means only the class itself can call <code>new</code>. Combined with a static method, this lets a class control how its objects are created:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Temperature:
+    private kelvin: float
+
+    private def init(self, k: float):
+        self.kelvin = k
+
+    static def fromCelsius(c: float) -> Temperature:
+        return new Temperature(c + 273.15)
+
+    static def fromFahrenheit(f: float) -> Temperature:
+        return new Temperature((f - 32) * 5 / 9 + 273.15)
+
+    def celsius(self) -> float:
+        return self.kelvin - 273.15
+
+class Main:
+    static def main():
+        a = Temperature.fromCelsius(21)
+        b = Temperature.fromFahrenheit(70)
+        print(a.celsius(), b.celsius())
+</textarea>
+<p>Static methods that create objects like this are called <dfn>factory methods</dfn>. Their names make each call explicit, where <code>new Temperature(21)</code> would leave readers guessing the unit.</p>
+
+<div class="quiz"><p>A field is <code>protected</code> in class <code>A</code>. Which code can read it?</p>
+<button>Only methods of A</button><button data-correct>Methods of A and of its subclasses</button><button>Any code in the program</button>
+<p class="why">Protected is “the class and its family”. Private would be A only; public would be anyone.</p></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write a <code>Counter</code> class whose count is private and can only go up by one (<code>increment()</code>) or back to zero (<code>reset()</code>), with a getter.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Counter:
+    private count: int
+    def increment(self):
+        self.count += 1
+    def reset(self):
+        self.count = 0
+    def get(self) -> int:
+        return self.count
+
+class Main:
+    static def main():
+        c = new Counter()
+        c.increment()
+        c.increment()
+        print(c.get())
+        c.reset()
+        print(c.get())
+</textarea></details></li>
+<li><p>Write a <code>Thermostat</code> with a private <code>target</code> field. Its <code>setTarget(t: int)</code> method should clamp the value to between 10 and 30, so the target can never leave that range.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Thermostat:
+    private target: int
+    def init(self):
+        self.target = 20
+    def setTarget(self, t: int):
+        self.target = t.clamp(10, 30)
+    def getTarget(self) -> int:
+        return self.target
+
+class Main:
+    static def main():
+        t = new Thermostat()
+        t.setTarget(45)
+        print(t.getTarget())
+        t.setTarget(18)
+        print(t.getTarget())
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does encapsulation mean?</summary><p>Keeping a class's data private and only allowing changes through its methods, so its rules can't be bypassed.</p></details>
+<details><summary>Can a subclass use its parent's private field?</summary><p>No. Use <code>protected</code> if subclasses need it.</p></details>
+<details><summary>Why make a constructor private?</summary><p>To force objects to be created through the class's own static (factory) methods, which can have clearer names or extra checks.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>public</code> (the default): anyone. <code>protected</code>: the class and subclasses. <code>private</code>: the class only.</li>
+<li>Encapsulation keeps data valid by funnelling every change through methods.</li>
+<li>Getters expose values read-only; private helpers keep the public surface small.</li>
+<li>A private <code>init</code> plus static factory methods controls object creation.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

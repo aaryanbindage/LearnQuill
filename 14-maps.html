@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maps</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="14-maps">
+<main><article>
+<h1>Maps</h1>
+<p class="lede">A list finds things by position. A map finds things by a key you choose: a phone number by name, a price by product, a count by word. Maps are one of the most useful tools in programming, and once you know them you'll see uses everywhere.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Create maps with <code>new Map[K, V]()</code> and with <code>{key -&gt; value}</code> literals.</li>
+<li>Store, look up, check and remove entries.</li>
+<li>Avoid the missing-key error with <code>has</code> and <code>getOr</code>.</li>
+<li>Loop over keys and values, and get them in a sensible order.</li>
+<li>Use the counting pattern, and maps of lists.</li>
+</ul><p class="time">About 45 minutes.</p></section>
+
+<h2>Keys and values</h2>
+<div class="callout analogy"><span class="label">Analogy</span>
+<p>A map is like a dictionary: you look up a word (the <dfn>key</dfn>) to find its definition (the <dfn>value</dfn>). Each key appears at most once, and looking one up is fast however many entries there are.</p></div>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        ages = new Map[str, int]()
+        ages["Ada"] = 36
+        ages["Linus"] = 28
+        ages["Grace"] = 85
+        print(ages["Linus"])
+        ages["Linus"] = 29          # same key: replaces the value
+        print(ages["Linus"], ages.size())
+
+        capitals = {"France" -> "Paris", "Japan" -> "Tokyo", "Kenya" -> "Nairobi"}
+        print(capitals["Japan"])
+</textarea>
+<p><code>Map[str, int]</code> maps string keys to int values. <code>m[key] = value</code> stores (or replaces) an entry, and <code>m[key]</code> looks one up. In a literal, each entry is written <code>key -&gt; value</code>.</p>
+
+<h2>When the key isn't there</h2>
+<p>Looking up a key that doesn't exist stops the program:</p>
+<textarea class="code" data-lang="quill" data-run data-expect="crash">
+class Main:
+    static def main():
+        stock = {"apples" -> 12, "pears" -> 0}
+        print(stock["plums"])
+</textarea>
+<p>Two safe ways to look things up:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        stock = {"apples" -> 12, "pears" -> 0}
+        if stock.has("plums"):
+            print("plums:", stock["plums"])
+        else:
+            print("we don't sell plums")
+        print("pears:", stock.getOr("pears", -1))
+        print("kiwis:", stock.getOr("kiwis", -1))
+        stock.remove("pears")
+        print(stock.has("pears"), stock.size())
+</textarea>
+<table>
+<tr><th>Method</th><th>Does</th></tr>
+<tr><td><code>m[k] = v</code>, <code>put(k, v)</code></td><td>store or replace</td></tr>
+<tr><td><code>m[k]</code>, <code>get(k)</code></td><td>look up (error if missing)</td></tr>
+<tr><td><code>getOr(k, fallback)</code></td><td>look up, or give <code>fallback</code> if missing</td></tr>
+<tr><td><code>has(k)</code></td><td>is the key present?</td></tr>
+<tr><td><code>remove(k)</code></td><td>delete; returns whether it was there</td></tr>
+<tr><td><code>keys()</code>, <code>values()</code></td><td>a new list of the keys / values</td></tr>
+<tr><td><code>size()</code>, <code>isEmpty()</code>, <code>clear()</code></td><td>as for lists</td></tr>
+</table>
+
+<h2>Looping over a map</h2>
+<p><code>for k, v in m:</code> visits every entry. <code>for k in m:</code> visits just the keys.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        prices = {"tea" -> 180, "cake" -> 350, "soup" -> 420}
+        total = 0
+        for item, pence in prices:
+            total += pence
+        print("everything costs", total)
+
+        names = prices.keys()
+        names.sort()
+        for name in names:
+            print(name.padRight(6, " "), prices[name])
+</textarea>
+<div class="callout warn"><span class="label">No guaranteed order</span>
+<p>A map doesn't remember the order you added things, and the order of a loop over it is unspecified. When order matters (as it usually does for output), take <code>keys()</code>, sort it, and look each one up, as the second loop does. Sorting is covered properly in the next lesson.</p></div>
+
+<h2>The counting pattern</h2>
+<p>A map from things to counts is so common it's worth memorising. For each item: look up its count (defaulting to 0), add one, store it back.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        text = "the cat sat on the mat the end"
+        counts = new Map[str, int]()
+        for word in text.split(" "):
+            counts[word] = counts.getOr(word, 0) + 1
+
+        words = counts.keys()
+        words.sort()
+        for w in words:
+            print(w, counts[w])
+</textarea>
+<div class="try"><span class="label">Try it</span><ol>
+<li>Count letters instead of words: loop over <code>text.split("")</code> and skip spaces.</li>
+<li>Find and print the most common word (keep the best so far).</li>
+</ol></div>
+
+<h2>Keys and values of any type</h2>
+<p>Keys can be <code>int</code>, <code>str</code>, <code>float</code>, <code>bool</code> or any class. Strings are compared by their text; objects are compared by identity (the same object), like <code>==</code>. Values can be anything at all, including lists, which lets you group things:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        words = ["apple", "avocado", "banana", "blueberry", "cherry", "apricot"]
+        byLetter = new Map[str, List[str]]()
+        for w in words:
+            first = w.charAt(0)
+            if not byLetter.has(first):
+                byLetter[first] = new List[str]()
+            byLetter[first].add(w)
+
+        letters = byLetter.keys()
+        letters.sort()
+        for l in letters:
+            print(l + ":", ", ".join(byLetter[l]))
+
+        squares = {1 -> 1, 2 -> 4, 3 -> 9}     # int keys
+        print(squares[3])
+</textarea>
+<p>Because <code>byLetter[first]</code> gives back the list object itself (a reference), calling <code>add</code> on it changes the list stored in the map.</p>
+
+<div class="quiz"><p>What does <code>m.getOr("x", 0)</code> return if <code>m</code> has no key <code>"x"</code>?</p>
+<button>It stops the program</button><button data-correct>0</button><button>null</button>
+<p class="why">That's the point of <code>getOr</code>: it returns the fallback you gave instead of failing. Plain <code>m["x"]</code> would stop the program.</p></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Make a map of three friends' names to their favourite colours, then print each one as <code>Name likes colour</code>, in alphabetical order of name.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        fav = {"Zoe" -> "green", "Amir" -> "blue", "Kim" -> "red"}
+        names = fav.keys()
+        names.sort()
+        for n in names:
+            print(n, "likes", fav[n])
+</textarea></details></li>
+<li><p>Given a list of numbers, use a map to find which number appears most often.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        nums = [3, 7, 3, 1, 7, 3, 9, 1]
+        counts = new Map[int, int]()
+        for n in nums:
+            counts[n] = counts.getOr(n, 0) + 1
+        best = nums[0]
+        for n, c in counts:
+            if c > counts[best]:
+                best = n
+        print(best, "appears", counts[best], "times")
+</textarea></details></li>
+<li><p>A shopping basket is a <code>Map[str, int]</code> of item to quantity, and prices are another map of item to pence. Print the total cost.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        basket = {"bread" -> 2, "milk" -> 1, "eggs" -> 12}
+        prices = {"bread" -> 140, "milk" -> 95, "eggs" -> 25, "jam" -> 210}
+        total = 0
+        for item, qty in basket:
+            total += qty * prices[item]
+        print("total:", total / 100, "pounds", total % 100, "pence")
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What happens if you store a value under a key that's already in the map?</summary><p>The old value is replaced. Each key appears at most once.</p></details>
+<details><summary>How do you print a map's entries in a predictable order?</summary><p>Get <code>m.keys()</code>, sort it, then loop over the sorted keys and look up each value.</p></details>
+<details><summary>Write the counting pattern for a word <code>w</code>.</summary><p><code>counts[w] = counts.getOr(w, 0) + 1</code></p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>Map[K, V]</code> stores values by key; <code>{k -&gt; v}</code> is a map literal.</li>
+<li><code>m[k]</code> fails for a missing key: use <code>has</code> or <code>getOr</code> when it might be absent.</li>
+<li><code>for k, v in m</code> loops over entries, in no particular order; sort the keys for ordered output.</li>
+<li>Counting and grouping (maps of lists) are the essential map patterns.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

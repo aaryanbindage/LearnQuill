@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Structuring a real project</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="74-project-structure">
+<main><article>
+<h1>Structuring a real project</h1>
+<p class="lede">A 100-line program can live in one file. A 10,000-line program can't, and how you split it decides whether it stays pleasant to work on or turns into a tangle where every change breaks something. This lesson is about architecture at the scale of a real project: layers, module boundaries, the direction of dependencies, and the files around the code (tests, README, CI) that make a project professional.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Organise code into layers with dependencies pointing one way.</li>
+<li>Design module boundaries with small public surfaces.</li>
+<li>Keep <code>main</code> thin: wire objects together, then get out of the way.</li>
+<li>Lay out folders, tests, docs and CI for a shareable project.</li>
+<li>Version and release with semantic versioning and a changelog.</li>
+</ul><p class="time">About 55 minutes.</p></section>
+
+<h2>Layers</h2>
+<p>Most applications divide naturally into layers, each depending only on the ones beneath it:</p>
+<pre>  ┌───────────────────────────────┐
+  │ interface   cli.ql, site.ql   │  reads input, shows output
+  ├───────────────────────────────┤
+  │ application tracker.ql        │  use cases: "check in today", "show streaks"
+  ├───────────────────────────────┤
+  │ domain      habit.ql          │  the rules: what a habit and a streak are
+  └───────────────────────────────┘
+      infrastructure  store.ql: files, network, databases (plugged in from outside)</pre>
+<ul>
+<li>The <strong>domain</strong> knows nothing about screens or files. It's the most important code and the easiest to test.</li>
+<li>The <strong>application</strong> layer coordinates the domain to do the things users ask for.</li>
+<li>The <strong>interface</strong> layer turns input into calls and results into output: a CLI today, a website tomorrow, with no change below.</li>
+<li><strong>Infrastructure</strong> (storage) sits behind an interface the application defines: lesson 51's dependency inversion. The application says “I need a <code>HabitStore</code>”; a file store or a memory store is passed in.</li>
+</ul>
+
+<h2>A layered app: a habit tracker</h2>
+<p>Here's a small but properly structured program. Read the modules in order, from the bottom up.</p>
+<p><strong>Domain</strong>: pure rules. Days are numbered (day 1, day 2…) to keep it short; a real app would use dates.</p>
+<textarea class="code" data-lang="quill" data-module="habit.ql">
+# domain: what a habit is and how streaks work. No I/O here.
+class Habit:
+    name: str
+    private days: Set[int]
+
+    def init(self, name: str):
+        if name.trim().isEmpty():
+            throw new Error("a habit needs a name")
+        self.name = name.trim()
+        self.days = new Set[int]()
+
+    def checkIn(self, day: int) -> bool:          # false if already done that day
+        if self.days.has(day):
+            return false
+        self.days.add(day)
+        return true
+
+    def doneOn(self, day: int) -> bool:
+        return self.days.has(day)
+
+    def streak(self, today: int) -> int:          # consecutive days ending today (or yesterday)
+        d = today
+        if not self.days.has(d):
+            d -= 1
+        n = 0
+        while self.days.has(d):
+            n += 1
+            d -= 1
+        return n
+
+    def total(self) -> int:
+        return self.days.size()
+
+    def history(self) -> List[int]:               # a copy: callers can't change our data
+        out = new List[int]()
+        for d in self.days:
+            out.add(d)
+        out.sort()
+        return out
+</textarea>
+<p><strong>Application</strong>: use cases, plus the storage interface it needs. Notice it brings <code>habit</code> but nothing about files or consoles.</p>
+<textarea class="code" data-lang="quill" data-module="tracker.ql">
+# application: what users can do. Depends on the domain, and on HabitStore (an interface).
+bring habit
+
+interface HabitStore:
+    def load(self) -> List[Habit]
+    def save(self, habits: List[Habit])
+
+class Tracker:
+    private store: HabitStore
+    private habits: List[Habit]
+
+    def init(self, store: HabitStore):
+        self.store = store
+        self.habits = store.load()
+
+    def add(self, name: str) -> Habit:
+        if self.find(name) != null:
+            throw new Error("'" + name + "' already exists")
+        h = new Habit(name)
+        self.habits.add(h)
+        self.store.save(self.habits)
+        return h
+
+    def checkIn(self, name: str, day: int) -> str:
+        h = self.find(name)
+        if h == null:
+            throw new Error("no habit called '" + name + "'")
+        if not h.checkIn(day):
+            return name + " was already done on day " + str(day)
+        self.store.save(self.habits)
+        return name + ": streak " + str(h.streak(day))
+
+    def summary(self, today: int) -> List[str]:
+        out = new List[str]()
+        for h in self.habits:
+            mark = " "
+            if h.doneOn(today):
+                mark = "x"
+            out.add("[" + mark + "] " + h.name.padRight(10, " ") + " streak " + str(h.streak(today)) + ", total " + str(h.total()))
+        return out
+
+    private def find(self, name: str) -> Habit:
+        for h in self.habits:
+            if h.name == name:
+                return h
+        return null
+</textarea>
+<p><strong>Infrastructure</strong>: a store that keeps everything as text, plus a memory store for tests. The text format is “name: day,day,day”. A file store would write that text to disk; the course runner has no files, so ours keeps it in a string.</p>
+<textarea class="code" data-lang="quill" data-module="store.ql">
+# infrastructure: how habits are stored. Implements the application's interface.
+bring habit
+bring tracker
+
+class TextStore < HabitStore:
+    text: str
+    saves: int
+    def init(self, text: str):
+        self.text = text
+    def load(self) -> List[Habit]:
+        out = new List[Habit]()
+        for line in self.text.lines():
+            colon = line.indexOf(":")
+            if colon < 1:
+                continue
+            h = new Habit(line.substring(0, colon))
+            rest = line.substring(colon + 1, line.length()).trim()
+            if not rest.isEmpty():
+                for d in rest.split(","):
+                    h.checkIn(d.trim().toInt())
+            out.add(h)
+        return out
+    def save(self, habits: List[Habit]):
+        lines = new List[str]()
+        for h in habits:
+            days = new List[str]()
+            for d in h.history():
+                days.add(str(d))
+            lines.add(h.name + ": " + ",".join(days))
+        self.text = "\n".join(lines)
+        self.saves += 1
+</textarea>
+<p><strong>Interface</strong>: a command-line front end. Each line of input is a command. <code>Main</code> only <em>wires</em> the pieces together: it picks the store, builds the tracker, hands both to the CLI.</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="list 12\ncheck reading 12\ncheck running 12\ncheck running 12\nadd stretching\ncheck stretching 12\ncheck piano 12\nlist 12\nsaved">
+bring std.console
+bring tracker
+bring store
+
+class Cli:                            # interface: text commands in, text out
+    t: Tracker
+    store: TextStore
+    def init(self, t: Tracker, store: TextStore):
+        self.t = t
+        self.store = store
+
+    def handle(self, line: str) -> str:
+        p = line.trim().split(" ")
+        if p[0] == "add" and p.size() == 2:
+            return "added " + self.t.add(p[1]).name
+        if p[0] == "check" and p.size() == 3:
+            return self.t.checkIn(p[1], p[2].toInt())
+        if p[0] == "list" and p.size() == 2:
+            return "\n".join(self.t.summary(p[1].toInt()))
+        if p[0] == "saved":
+            return "--- stored text (" + str(self.store.saves) + " saves) ---\n" + self.store.text
+        return "commands: add NAME | check NAME DAY | list DAY | saved"
+
+class Main:
+    static def main():
+        store = new TextStore("reading: 9,10,11\nrunning: 4,5,11")    # wiring: choose implementations
+        cli = new Cli(new Tracker(store), store)
+        line = Console.readLine()
+        while line != null:
+            print("> " + line)
+            try:
+                print(cli.handle(line))
+            catch Error as e:
+                print("error: " + e.message)
+            line = Console.readLine()
+</textarea>
+<p>Swap <code>TextStore</code> for a file-backed store and nothing else changes. Add a web front end (lesson 72) and the domain and application layers are reused untouched.</p>
+
+<h2>Testing each layer</h2>
+<p>Layers make tests easy: the domain needs no fakes at all, and the application needs only a memory store.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring habit
+bring tracker
+
+class MemoryStore < HabitStore:       # a fake for tests: remembers how often it was saved
+    saved: int
+    def load(self) -> List[Habit]:
+        return new List[Habit]()
+    def save(self, habits: List[Habit]):
+        self.saved += 1
+
+class Main:
+    static def check(ok: bool, what: str):
+        if ok:
+            print("pass  " + what)
+        else:
+            print("FAIL  " + what)
+
+    static def main():
+        h = new Habit("read")
+        for d in [1, 2, 3, 5, 6]:
+            h.checkIn(d)
+        Main.check(h.streak(6) == 2, "streak counts back from today")
+        Main.check(h.streak(7) == 2, "a streak survives until the end of the next day")
+        Main.check(h.streak(8) == 0, "a missed day breaks it")
+        Main.check(not h.checkIn(6), "checking in twice is refused")
+
+        mem = new MemoryStore()
+        t = new Tracker(mem)
+        t.add("run")
+        t.checkIn("run", 1)
+        t.checkIn("run", 1)
+        Main.check(mem.saved == 2, "saves after add and after a new check-in, not a repeat")
+</textarea>
+
+<div class="quiz"><p>In this design, which module may <code>bring</code> the console?</p>
+<button><code>habit.ql</code></button><button>Any of them</button><button data-correct>Only the interface layer (<code>Cli</code>/<code>Main</code>)</button>
+<p class="why">Input and output live at the edge. Keeping them out of the domain and application is what makes those layers reusable and testable.</p></div>
+
+<h2>Rules for module boundaries</h2>
+<ul>
+<li><strong>Dependencies point one way</strong>: interface → application → domain. Infrastructure implements interfaces declared above it. Quill permits two modules to <code>bring</code> each other, but a cycle means neither can be understood, tested or reused alone; break it by moving the shared part down a layer or introducing an interface.</li>
+<li><strong>Small public surface</strong>: make fields and helpers <code>private</code> (like <code>Tracker.find</code>). Everything public is a promise you must keep.</li>
+<li><strong>Return copies, not internals</strong>: <code>Habit.history()</code> hands out a fresh list (lesson 57).</li>
+<li><strong>One module, one theme</strong>: if you can't name a module without “and” or “utils”, split it.</li>
+<li><strong>Thin main</strong>: <code>Main</code> chooses implementations and wires them up; no logic lives there.</li>
+</ul>
+
+<h2>The files around the code</h2>
+<textarea class="code" data-lang="text">
+habits/
+  quill.pkg              # name, version, source folder, start module, dependencies
+  quill.lock             # exact dependency versions (commit it)
+  src/
+    main.ql              # wiring only
+    cli.ql               # interface
+    tracker.ql           # application
+    habit.ql             # domain
+    filestore.ql         # infrastructure
+  tests/
+    habit_test.ql
+    tracker_test.ql
+  docs/
+    design.md            # why it's built this way: layers, formats, decisions
+  README.md              # what it is, install, usage example, license
+  CHANGELOG.md           # what changed in each version
+  LICENSE
+  .github/workflows/ci.yml
+  .gitignore             # build/, dist/
+</textarea>
+<p>The README is the front door: one sentence saying what the project does, how to install it, a copy-pasteable example, and the license. Most people decide in thirty seconds whether to use a project, based on its README.</p>
+
+<h3>Continuous integration</h3>
+<p>CI runs your build and tests on every push, on clean machines, on every platform you support, so “works on my machine” bugs show up before users see them:</p>
+<textarea class="code" data-lang="text" data-file=".github/workflows/ci.yml">
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: install quill (as in lesson 30; clang is preinstalled on these runners)
+        run: git clone --depth 1 https://github.com/aaryanbindage/Quill.git ../quill
+      - name: tests
+        shell: bash
+        run: |
+          python ../quill/quill.py run tests/habit_test.ql
+          python ../quill/quill.py run tests/tracker_test.ql
+      - name: memory check
+        shell: bash
+        run: python ../quill/quill.py run --check tests/tracker_test.ql
+</textarea>
+<p>For that to work, a failing test must make the program exit with a non-zero code (lesson 59).</p>
+
+<h2>Versions and releases</h2>
+<p><dfn>Semantic versioning</dfn> gives each release a number <code>MAJOR.MINOR.PATCH</code>:</p>
+<ul>
+<li><strong>PATCH</strong> (1.4.2 → 1.4.3): bug fixes only.</li>
+<li><strong>MINOR</strong> (1.4.3 → 1.5.0): new features, nothing existing breaks.</li>
+<li><strong>MAJOR</strong> (1.5.0 → 2.0.0): something that worked before may not now.</li>
+</ul>
+<p>Version constraints in <code>quill.pkg</code> (lesson 31) rely on this promise. Record each release in <code>CHANGELOG.md</code>, newest first, and tag it in git (<code>git tag v1.5.0</code>).</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Domain classes that print, read files or know about the web.</li>
+<li>A “utils” module that everything depends on and that depends on everything.</li>
+<li>Logic in <code>main</code>, which can't be tested.</li>
+<li>Public fields everywhere, so every refactor breaks callers.</li>
+<li>No README, or one that doesn't say what the project <em>does</em>.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add a <code>best</code> command showing each habit's longest streak ever. Which layer does each part of the change go in?</p>
+<details><summary>Show answer</summary><p><code>Habit.longestStreak()</code> in the domain (it's a rule about habits); a <code>Tracker.best()</code> use case returning lines; one new branch in <code>Cli.handle</code>. The store doesn't change.</p></details></li>
+<li><p>Write a second interface: a function that renders <code>Tracker.summary</code> as an HTML page with <code>std.web</code>. What did you have to change below the interface layer?</p></li>
+<li><p>Write the README for the habit tracker: one-sentence description, install, a usage example, license.</p></li>
+<li><p>Draw the dependency graph of one of your earlier projects (p3 adventure, p4 library). Are there cycles? How would you remove them?</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Which direction should dependencies point?</summary><p>From the interface down to the domain; infrastructure implements interfaces defined by the application.</p></details>
+<details><summary>What belongs in <code>Main</code>?</summary><p>Wiring: choosing implementations and connecting them. No logic.</p></details>
+<details><summary>What does a MINOR version bump promise?</summary><p>New features, with nothing that worked before broken.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Layers: domain (rules), application (use cases), interface (I/O), infrastructure (behind interfaces).</li>
+<li>One-way dependencies, small public surfaces, thin <code>main</code>.</li>
+<li>A real project includes tests, README, changelog, license and CI.</li>
+<li>Semantic versioning tells users what each release may break.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

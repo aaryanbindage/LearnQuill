@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Searching and binary search</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="44-searching">
+<main><article>
+<h1>Searching and binary search</h1>
+<p class="lede">Finding things is one of the most common jobs in programming. Looking at every item works, but if the data is sorted you can do spectacularly better: find one item among a billion in 30 steps. Binary search is short, famous, and famously easy to get subtly wrong. This lesson gets it right, then shows how the same idea solves problems that don't look like searching at all.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Write linear search, and know when it's the right choice.</li>
+<li>Write binary search correctly, with clear loop invariants.</li>
+<li>Find the first or last position of a value, and insertion points.</li>
+<li>“Binary search the answer” to solve optimisation problems.</li>
+</ul><p class="time">About 55 minutes.</p></section>
+
+<h2>Linear search</h2>
+<p>Check each item in turn. It's O(n), works on unsorted data, and for small lists it's often the fastest option anyway.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Search:
+    static def linear(xs: List[int], target: int) -> int:
+        for i in range(xs.size()):
+            if xs[i] == target:
+                return i
+        return -1
+
+class Main:
+    static def main():
+        xs = [42, 7, 19, 3, 88, 7]
+        print(Search.linear(xs, 19), Search.linear(xs, 7), Search.linear(xs, 5))
+</textarea>
+
+<h2>Binary search</h2>
+<p>On a sorted list, look at the middle. If it's the target, done. If the target is smaller, it can only be in the left half; if larger, only in the right half. Throw away half and repeat. That's how you look up a word in a paper dictionary.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Search:
+    static def binary(xs: List[int], target: int) -> int:
+        lo = 0
+        hi = xs.size() - 1
+        while lo <= hi:
+            mid = lo + (hi - lo) / 2
+            if xs[mid] == target:
+                return mid
+            elif xs[mid] < target:
+                lo = mid + 1          # target is to the right of mid
+            else:
+                hi = mid - 1          # target is to the left of mid
+        return -1
+
+class Main:
+    static def main():
+        xs = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]
+        for t in [2, 19, 37, 4, 40]:
+            print("find", t, "->", Search.binary(xs, t))
+</textarea>
+<p>The key to getting it right is an <dfn>invariant</dfn>: a statement that's true every time round the loop. Here it is: <em>if the target is in the list, it's somewhere in positions lo to hi</em>. Each branch keeps that true while shrinking the range, and when <code>lo &gt; hi</code> the range is empty, so the target isn't there.</p>
+<div class="callout"><span class="label">Why lo + (hi - lo) / 2?</span><p>It's the same as <code>(lo + hi) / 2</code> mathematically, but it can't overflow when lo and hi are huge. A version of this exact bug sat unnoticed in Java's standard library for nine years. With 64-bit ints you're unlikely to hit it, but it's a good habit.</p></div>
+
+<h3>Counting the steps</h3>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def steps(n: int, target: int) -> int:
+        lo = 0
+        hi = n - 1
+        count = 0
+        while lo <= hi:
+            count += 1
+            mid = lo + (hi - lo) / 2
+            if mid == target:
+                return count
+            elif mid < target:
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return count
+
+    static def main():
+        for n in [1000, 1000000, 1000000000]:
+            print("worst case in", n, "sorted items:", Main.steps(n, n - 1), "steps")
+</textarea>
+<p>We didn't even need to build the list: when <code>xs[i] == i</code>, the index is the value. Binary search works on anything you can ask “is the answer to the left or the right of here?”.</p>
+
+<div class="quiz"><p>Binary search on an <em>unsorted</em> list…</p>
+<button>is slower but still correct</button><button data-correct>can give wrong answers</button><button>sorts the list first</button>
+<p class="why">Throwing away half the list is only valid if order tells you which half the target is in. On unsorted data, it can discard the half containing the target.</p></div>
+
+<h2>First and last occurrence</h2>
+<p>With duplicates, plain binary search returns <em>some</em> matching index. Often you need the first one (or where a new item should be inserted to keep the list sorted). This version never stops early: it narrows to the boundary.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Search:
+    # the first index whose value is >= target (xs.size() if none)
+    static def lowerBound(xs: List[int], target: int) -> int:
+        lo = 0
+        hi = xs.size()                # note: hi is one past the end
+        while lo < hi:
+            mid = lo + (hi - lo) / 2
+            if xs[mid] < target:
+                lo = mid + 1
+            else:
+                hi = mid
+        return lo
+
+    # the first index whose value is > target
+    static def upperBound(xs: List[int], target: int) -> int:
+        lo = 0
+        hi = xs.size()
+        while lo < hi:
+            mid = lo + (hi - lo) / 2
+            if xs[mid] <= target:
+                lo = mid + 1
+            else:
+                hi = mid
+        return lo
+
+class Main:
+    static def main():
+        xs = [1, 3, 3, 3, 5, 8, 8, 13]
+        for t in [3, 8, 4, 0, 20]:
+            lo = Search.lowerBound(xs, t)
+            hi = Search.upperBound(xs, t)
+            print(t, ": first at", lo, " count", hi - lo, " insert at", lo)
+</textarea>
+<p>The invariant here: everything before <code>lo</code> is less than the target, and everything from <code>hi</code> on is greater or equal. When <code>lo == hi</code>, that point is the boundary. Counting occurrences, range queries (“how many scores between 60 and 80?”) and sorted insertion all fall out of these two functions.</p>
+
+<h2>Binary search the answer</h2>
+<p>Here's where binary search gets powerful. Suppose a question has a yes/no check that flips once: “no, no, no, yes, yes, yes”. Binary search finds the flip point without trying every value.</p>
+<p><strong>Problem:</strong> you need to ship packages in order, in at most D days, and each day's load can't exceed the truck's capacity. What's the smallest capacity that works?</p>
+<p>Checking a capacity is easy: load packages in order, starting a new day when the next one won't fit, and count days. Larger capacities always need fewer days, so “does capacity c work?” flips from no to yes exactly once. Binary search for it:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Shipping:
+    static def daysNeeded(weights: List[int], cap: int) -> int:
+        days = 1
+        load = 0
+        for w in weights:
+            if load + w > cap:
+                days += 1
+                load = 0
+            load += w
+        return days
+
+    static def minCapacity(weights: List[int], days: int) -> int:
+        lo = weights.max()            # must fit the heaviest package
+        hi = 0
+        for w in weights:
+            hi += w                   # everything in one day always works
+        while lo < hi:
+            mid = lo + (hi - lo) / 2
+            if Shipping.daysNeeded(weights, mid) <= days:
+                hi = mid              # works: try smaller
+            else:
+                lo = mid + 1          # doesn't work: need bigger
+        return lo
+
+class Main:
+    static def main():
+        w = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        for d in [1, 3, 5, 10]:
+            print("in", d, "days: capacity", Shipping.minCapacity(w, d))
+</textarea>
+<p>The same pattern answers “the smallest speed to finish in time”, “the largest minimum distance between placed items”, and even square roots:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def isqrt(n: int) -> int:      # the largest r with r * r <= n
+        lo = 0
+        hi = n
+        while lo < hi:
+            mid = lo + (hi - lo + 1) / 2   # round up, so lo = mid always makes progress
+            if mid * mid <= n:
+                lo = mid
+            else:
+                hi = mid - 1
+        return lo
+
+    static def main():
+        for n in [0, 1, 15, 16, 17, 1000000, 999999999]:
+            print("isqrt(" + str(n) + ") =", Main.isqrt(n))
+</textarea>
+<p>Look at the <code>+ 1</code> in the midpoint. When the update is <code>lo = mid</code>, rounding down could leave <code>mid == lo</code> forever, an infinite loop. Rounding up guarantees progress. This is the classic binary search bug.</p>
+
+<h2>Searching other things</h2>
+<ul>
+<li><strong>Sets and maps</strong>: O(1) average lookup, when you only need “is it there?” and not order.</li>
+<li><strong>Binary search trees</strong> (lesson 40): O(log n) with fast inserts.</li>
+<li><strong>Tries</strong> (lesson 43): prefixes.</li>
+<li><strong>Sorted lists + binary search</strong>: the best choice when the data rarely changes but is searched often.</li>
+</ul>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Mixing conventions: <code>hi = size - 1</code> goes with <code>while lo &lt;= hi</code>; <code>hi = size</code> goes with <code>while lo &lt; hi</code>.</li>
+<li><code>lo = mid</code> with a rounded-down midpoint: an infinite loop.</li>
+<li>Sorting the data before every search. Sorting is O(n log n); do it once.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write a binary search over a sorted <code>List[str]</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def find(xs: List[str], t: str) -> int:
+        lo = 0
+        hi = xs.size() - 1
+        while lo <= hi:
+            mid = lo + (hi - lo) / 2
+            if xs[mid] == t:
+                return mid
+            elif xs[mid] < t:
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return -1
+
+    static def main():
+        names = ["ada", "bo", "cy", "di", "ed", "flo", "gus"]
+        print(Main.find(names, "ed"), Main.find(names, "zed"))
+</textarea></details></li>
+<li><p>A list was sorted, then rotated (e.g. <code>[15, 18, 2, 3, 6, 12]</code>). Find the smallest element in O(log n).</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def minRotated(xs: List[int]) -> int:
+        lo = 0
+        hi = xs.size() - 1
+        while lo < hi:
+            mid = lo + (hi - lo) / 2
+            if xs[mid] > xs[hi]:
+                lo = mid + 1          # the drop is to the right of mid
+            else:
+                hi = mid
+        return xs[lo]
+
+    static def main():
+        print(Main.minRotated([15, 18, 2, 3, 6, 12]))
+        print(Main.minRotated([4, 5, 6, 7, 0, 1, 2]))
+        print(Main.minRotated([1, 2, 3]))
+</textarea></details></li>
+<li><p>Given exam scores sorted ascending, count how many are between 60 and 79 inclusive, using <code>lowerBound</code> and <code>upperBound</code>.</p>
+<details><summary>Show answer</summary><p><code>upperBound(xs, 79) - lowerBound(xs, 60)</code>.</p></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What must be true for binary search to work?</summary><p>The data is sorted (or, more generally, the yes/no question flips only once).</p></details>
+<details><summary>What's the invariant of the basic binary search?</summary><p>If the target is present, it's within lo..hi.</p></details>
+<details><summary>When must the midpoint round up?</summary><p>When one branch sets <code>lo = mid</code>; otherwise the range may stop shrinking.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Linear search: O(n), any data. Binary search: O(log n), sorted data.</li>
+<li>Keep a clear invariant and one consistent convention for lo and hi.</li>
+<li><code>lowerBound</code>/<code>upperBound</code> find boundaries, counts and insertion points.</li>
+<li>“Binary search the answer” whenever a yes/no check flips once.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heaps and priority queues</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="41-heaps">
+<main><article>
+<h1>Heaps and priority queues</h1>
+<p class="lede">A hospital emergency room doesn't serve patients in arrival order: the most urgent goes first. A <dfn>priority queue</dfn> always hands you the most important item, and a <dfn>heap</dfn> is the clever structure that makes that fast. It's a tree squashed flat into an array, with no pointers at all.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Understand the heap property and how a tree fits in an array.</li>
+<li>Build a min-heap with O(log n) push and pop.</li>
+<li>Use a heap with objects that define <code>compareTo</code>.</li>
+<li>Solve “top k” problems and sort with heapsort.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>The heap property</h2>
+<p>A <dfn>min-heap</dfn> is a binary tree where every node is smaller than or equal to its children. So the smallest item is always at the root. Unlike a BST, there's no left/right ordering, which is what makes heaps cheap to maintain.</p>
+<p>A heap is also always <dfn>complete</dfn>: every level is full except possibly the last, which fills from the left. That shape lets us store it in an array, row by row, with no pointers:</p>
+<pre>              1                    index:  0  1  2  3  4  5  6
+            /   \                  value:  1  3  2  7  4  9  5
+           3     2
+          / \   / \                children of i:  2i + 1 and 2i + 2
+         7   4 9   5               parent of i:    (i - 1) / 2</pre>
+
+<h2>Push and pop</h2>
+<ul>
+<li><strong>push</strong>: add the item at the end of the array, then <dfn>sift up</dfn>: while it's smaller than its parent, swap them.</li>
+<li><strong>pop</strong>: the root is the answer. Move the last item to the root, then <dfn>sift down</dfn>: while it's bigger than one of its children, swap it with the smaller child.</li>
+</ul>
+<p>Either way, an item moves along one path from root to leaf, at most the height of the tree: O(log n).</p>
+<textarea class="code" data-lang="quill" data-module="heap.ql">
+class MinHeap:
+    a: List[int]
+    def init(self):
+        self.a = new List[int]()
+
+    def push(self, x: int):
+        self.a.add(x)
+        i = self.a.size() - 1
+        while i > 0:
+            p = (i - 1) / 2
+            if self.a[p] <= self.a[i]:
+                break
+            self.swap(i, p)
+            i = p
+
+    def pop(self) -> int:
+        if self.a.isEmpty():
+            throw new Error("pop from an empty heap")
+        top = self.a[0]
+        last = self.a.pop()
+        if not self.a.isEmpty():
+            self.a[0] = last
+            self.siftDown(0)
+        return top
+
+    def peek(self) -> int:
+        return self.a[0]
+
+    private def siftDown(self, i: int):
+        n = self.a.size()
+        while true:
+            l = 2 * i + 1
+            r = l + 1
+            smallest = i
+            if l < n and self.a[l] < self.a[smallest]:
+                smallest = l
+            if r < n and self.a[r] < self.a[smallest]:
+                smallest = r
+            if smallest == i:
+                return
+            self.swap(i, smallest)
+            i = smallest
+
+    private def swap(self, i: int, j: int):
+        t = self.a[i]
+        self.a[i] = self.a[j]
+        self.a[j] = t
+
+    def size(self) -> int:
+        return self.a.size()
+    def isEmpty(self) -> bool:
+        return self.a.isEmpty()
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring heap
+
+class Main:
+    static def main():
+        h = new MinHeap()
+        for x in [7, 2, 9, 4, 1, 8, 3]:
+            h.push(x)
+            print("pushed", x, " smallest is now", h.peek())
+        out = new List[str]()
+        while not h.isEmpty():
+            out.add(str(h.pop()))
+        print("popped in order:", " ".join(out))
+</textarea>
+
+<div class="quiz"><p>In a heap stored as an array, where are the children of the item at index 4?</p>
+<button>5 and 6</button><button data-correct>9 and 10</button><button>8 and 9</button>
+<p class="why">Children of i are at 2i + 1 and 2i + 2: 9 and 10.</p></div>
+
+<h2>A priority queue of objects</h2>
+<p>Real priority queues hold tasks, patients or events. Making the heap generic would need <code>&lt;</code> on <code>T</code>, which objects don't have. Instead, let's use the same convention Quill's <code>sort</code> uses: a <code>compareTo</code> method returning negative, zero or positive. A small interface says what the heap needs:</p>
+<textarea class="code" data-lang="quill" data-run>
+interface Prioritised:
+    def priority(self) -> int
+
+class Patient < Prioritised:
+    name: str
+    urgency: int          # 1 = most urgent
+    order: int            # arrival order, to break ties fairly
+    def init(self, name: str, urgency: int, order: int):
+        self.name = name
+        self.urgency = urgency
+        self.order = order
+    def priority(self) -> int:
+        return self.urgency * 1000 + self.order
+
+class PriorityQueue:
+    a: List[Prioritised]
+    def init(self):
+        self.a = new List[Prioritised]()
+    def push(self, x: Prioritised):
+        self.a.add(x)
+        i = self.a.size() - 1
+        while i > 0 and self.a[(i - 1) / 2].priority() > self.a[i].priority():
+            self.swap(i, (i - 1) / 2)
+            i = (i - 1) / 2
+    def pop(self) -> Prioritised:
+        top = self.a[0]
+        last = self.a.pop()
+        if not self.a.isEmpty():
+            self.a[0] = last
+            i = 0
+            n = self.a.size()
+            while true:
+                s = i
+                for c in [2 * i + 1, 2 * i + 2]:
+                    if c < n and self.a[c].priority() < self.a[s].priority():
+                        s = c
+                if s == i:
+                    break
+                self.swap(i, s)
+                i = s
+        return top
+    def swap(self, i: int, j: int):
+        t = self.a[i]
+        self.a[i] = self.a[j]
+        self.a[j] = t
+    def isEmpty(self) -> bool:
+        return self.a.isEmpty()
+
+class Main:
+    static def main():
+        er = new PriorityQueue()
+        arrivals = [["sprained ankle", "3"], ["chest pain", "1"], ["cut finger", "4"], ["broken arm", "2"], ["high fever", "2"]]
+        for i in range(arrivals.size()):
+            er.push(new Patient(arrivals[i][0], arrivals[i][1].toInt(), i))
+        while not er.isEmpty():
+            p = er.pop() as Patient
+            print("treat:", p.name, "(urgency", str(p.urgency) + ")")
+</textarea>
+<p>The tie-break on arrival order matters: “broken arm” and “high fever” are equally urgent, so the one who came first is treated first. A heap on its own isn't <dfn>stable</dfn>, so if fairness matters you have to build it into the priority.</p>
+
+<h2>Top k</h2>
+<p>“Find the 3 largest of a million numbers.” Sorting everything is O(n log n). Instead, keep a min-heap of the best k seen so far. For each new number bigger than the heap's smallest, pop the smallest and push the new one. That's O(n log k), and k is tiny.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring heap
+bring std.random
+
+class Main:
+    static def main():
+        r = new Random(9)
+        k = 5
+        best = new MinHeap()
+        for i in range(100000):
+            x = r.nextInt(1000000)
+            if best.size() < k:
+                best.push(x)
+            elif x > best.peek():
+                best.pop()
+                best.push(x)
+        out = new List[str]()
+        while not best.isEmpty():
+            out.add(str(best.pop()))
+        print("top", k, "of 100000 (smallest first):", " ".join(out))
+</textarea>
+
+<h2>Heapsort</h2>
+<p>Push everything, pop everything: the items come out sorted. That's <dfn>heapsort</dfn>, O(n log n) in every case. (Real heapsort does it in place in the original array, using sift-down to build the heap in O(n).)</p>
+<textarea class="code" data-lang="quill" data-run>
+bring heap
+
+class Main:
+    static def heapsort(xs: List[int]) -> List[int]:
+        h = new MinHeap()
+        for x in xs:
+            h.push(x)
+        out = new List[int]()
+        while not h.isEmpty():
+            out.add(h.pop())
+        return out
+
+    static def main():
+        xs = [38, 27, 43, 3, 9, 82, 10, 3]
+        ys = Main.heapsort(xs)
+        print(ys.isSorted(), ys[0], ys[ys.size() - 1])
+</textarea>
+
+<h2>Where heaps show up</h2>
+<ul>
+<li><strong>Schedulers</strong>: operating systems and game engines pick the next task or timer by priority or time.</li>
+<li><strong>Dijkstra's shortest path</strong> (lesson 49): always expand the closest unvisited place next.</li>
+<li><strong>Merging sorted streams</strong>: keep one item from each stream in a heap.</li>
+<li><strong>Running medians</strong>: a max-heap of the lower half and a min-heap of the upper half.</li>
+</ul>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Expecting a heap's array to be sorted. Only the root is guaranteed; the rest is just “parent ≤ children”.</li>
+<li>Swapping with the larger child when sifting down a min-heap. Always the smaller.</li>
+<li>Using a heap when you need to search for arbitrary items. That's O(n); use a map alongside it.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Make a max-heap without writing a new class: push <code>-x</code> into the <code>MinHeap</code> and negate on the way out. Use it to print numbers largest first.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring heap
+
+class Main:
+    static def main():
+        h = new MinHeap()
+        for x in [5, 1, 9, 3, 7]:
+            h.push(-x)
+        out = new List[str]()
+        while not h.isEmpty():
+            out.add(str(-h.pop()))
+        print(" ".join(out))
+</textarea></details></li>
+<li><p>Merge three sorted lists into one sorted list using a heap. (Hint: push value × 10 + listIndex, so you know which list each popped value came from.)</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring heap
+
+class Main:
+    static def main():
+        lists = [[1, 4, 9], [2, 3, 10, 11], [5, 6]]
+        pos = new Array[int](3)
+        h = new MinHeap()
+        for i in range(3):
+            h.push(lists[i][0] * 10 + i)
+        out = new List[str]()
+        while not h.isEmpty():
+            top = h.pop()
+            v = top / 10
+            i = top % 10
+            out.add(str(v))
+            pos[i] += 1
+            if pos[i] < lists[i].size():
+                h.push(lists[i][pos[i]] * 10 + i)
+        print(" ".join(out))
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does the min-heap property guarantee?</summary><p>Every parent is ≤ its children, so the minimum is at the root.</p></details>
+<details><summary>Why can a heap live in an array without pointers?</summary><p>It's always a complete tree, so positions follow a formula: children at 2i + 1 and 2i + 2.</p></details>
+<details><summary>What's the cost of push and pop?</summary><p>O(log n) each; peek is O(1).</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>A heap keeps the smallest (or largest) item at the root.</li>
+<li>Stored in an array; push sifts up, pop sifts down, both O(log n).</li>
+<li>Priority queues, top-k, heapsort, schedulers and Dijkstra all use heaps.</li>
+<li>Build fairness (tie-breaks) into the priority if order matters.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

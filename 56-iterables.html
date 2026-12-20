@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your own iterable and indexable types</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="56-iterables">
+<main><article>
+<h1>Your own iterable and indexable types</h1>
+<p class="lede">Quill's <code>for</code> loop and square brackets aren't reserved for built-in collections. Any class with the right methods can be indexed with <code>x[i]</code> and looped over with <code>for item in x</code>. This lesson shows the rules, and the iterator pattern for walking structures that can't be indexed cheaply.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Support <code>x[i]</code> and <code>x[i] = v</code> with <code>get</code> and <code>set</code>.</li>
+<li>Make <code>for … in</code> work with <code>size</code> and <code>get</code>.</li>
+<li>Write views: ranges, reversed and filtered sequences that don't copy data.</li>
+<li>Write iterators with <code>hasNext</code>/<code>next</code> for linked lists and trees.</li>
+</ul><p class="time">About 50 minutes.</p></section>
+
+<h2>The rules</h2>
+<ul>
+<li><code>x[i]</code> on any class calls <code>x.get(i)</code>; <code>x[i] = v</code> calls <code>x.set(i, v)</code>.</li>
+<li><code>for item in x:</code> works on any class with <code>size()</code> and <code>get(i)</code>. The size is read once, when the loop starts.</li>
+<li><code>len(x)</code> works on any class with <code>size()</code>.</li>
+</ul>
+
+<h2>An indexable grid</h2>
+<p>A 2D grid stored in one flat array, indexed by cell number, with an <code>at(x, y)</code> helper that turns coordinates into that number:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Grid:
+    w: int
+    h: int
+    data: Array[int]
+    def init(self, w: int, h: int):
+        self.w = w
+        self.h = h
+        self.data = new Array[int](w * h)
+    def size(self) -> int:
+        return self.w * self.h
+    def get(self, i: int) -> int:
+        return self.data[i]
+    def set(self, i: int, v: int):
+        self.data[i] = v
+    def at(self, x: int, y: int) -> int:
+        return y * self.w + x
+
+class Main:
+    static def main():
+        g = new Grid(4, 3)
+        g[g.at(1, 1)] = 5             # calls g.set(...)
+        g[g.at(3, 2)] = 9
+        print(g[g.at(1, 1)], len(g))  # g.get(...) and g.size()
+        total = 0
+        for v in g:                   # size() and get(i)
+            total += v
+        print("sum", total)
+</textarea>
+
+<h2>Views: sequences without copying</h2>
+<p>A view looks like a list but computes its items on demand. A range of a million numbers doesn't need a million-element list:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Range:
+    start: int
+    stop: int
+    step: int
+    def init(self, start: int, stop: int, step: int):
+        if step == 0:
+            throw new Error("step can't be zero")
+        self.start = start
+        self.stop = stop
+        self.step = step
+    def size(self) -> int:
+        if self.step > 0 and self.stop > self.start:
+            return (self.stop - self.start + self.step - 1) / self.step
+        if self.step < 0 and self.stop < self.start:
+            return (self.start - self.stop - self.step - 1) / -self.step
+        return 0
+    def get(self, i: int) -> int:
+        if i < 0 or i >= self.size():
+            throw new Error("index out of range")
+        return self.start + i * self.step
+
+class Main:
+    static def main():
+        line = ""
+        for x in new Range(0, 30, 5):
+            line += str(x) + " "
+        print(line)
+        line = ""
+        for x in new Range(10, 0, -3):
+            line += str(x) + " "
+        print(line)
+        big = new Range(0, 1000000000, 7)
+        print("a range of", big.size(), "numbers, element 1000 is", big[1000])
+</textarea>
+<p>Remember from lesson 19 that <code>range</code> has no step? Now you've written your own. Views can also wrap other sequences:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Reversed:
+    src: List[str]
+    def init(self, src: List[str]):
+        self.src = src
+    def size(self) -> int:
+        return self.src.size()
+    def get(self, i: int) -> str:
+        return self.src[self.src.size() - 1 - i]
+
+class Main:
+    static def main():
+        words = ["one", "two", "three"]
+        for w in new Reversed(words):
+            print(w)
+        words[0] = "ONE"                  # the view sees changes: it's not a copy
+        print(new Reversed(words)[2])
+</textarea>
+
+<div class="quiz"><p>What does a class need so that <code>for x in obj:</code> works?</p>
+<button>An <code>iterate()</code> method</button><button data-correct><code>size()</code> and <code>get(i)</code></button><button>To extend <code>List</code></button>
+<p class="why">The loop calls <code>size()</code> once and <code>get(i)</code> for each index.</p></div>
+
+<h2>Iterators</h2>
+<p>Indexing a linked list is O(n), so <code>for</code> with <code>get(i)</code> would be O(n²) (lesson 37). The <dfn>iterator pattern</dfn> fixes that: an object that remembers where it is, with <code>hasNext()</code> and <code>next()</code>. Each step is O(1).</p>
+<textarea class="code" data-lang="quill" data-run>
+class Node:
+    v: int
+    next: Node
+    def init(self, v: int, next: Node):
+        self.v = v
+        self.next = next
+
+interface IntIterator:
+    def hasNext(self) -> bool
+    def next(self) -> int
+
+class ListIter < IntIterator:
+    cur: Node
+    def init(self, head: Node):
+        self.cur = head
+    def hasNext(self) -> bool:
+        return self.cur != null
+    def next(self) -> int:
+        if self.cur == null:
+            throw new Error("no more items")
+        v = self.cur.v
+        self.cur = self.cur.next
+        return v
+
+class LinkedInts:
+    head: Node
+    def push(self, v: int):
+        self.head = new Node(v, self.head)
+    def iterator(self) -> IntIterator:
+        return new ListIter(self.head)
+
+class Main:
+    static def main():
+        xs = new LinkedInts()
+        for i in range(5):
+            xs.push(i * i)
+        it = xs.iterator()
+        line = ""
+        while it.hasNext():
+            line += str(it.next()) + " "
+        print(line)
+</textarea>
+
+<h3>An in-order tree iterator</h3>
+<p>Iterators shine for trees. Recursion walks a tree easily, but it can't pause halfway and hand back one item. An iterator with an explicit stack can: it yields the next smallest value each time you ask.</p>
+<textarea class="code" data-lang="quill" data-run>
+class T:
+    v: int
+    l: T
+    r: T
+    def init(self, v: int):
+        self.v = v
+    def insert(self, x: int):
+        if x < self.v:
+            if self.l == null:
+                self.l = new T(x)
+            else:
+                self.l.insert(x)
+        else:
+            if self.r == null:
+                self.r = new T(x)
+            else:
+                self.r.insert(x)
+
+class InOrder:
+    stack: List[T]
+    def init(self, root: T):
+        self.stack = new List[T]()
+        self.pushLeft(root)
+    def pushLeft(self, n: T):
+        while n != null:
+            self.stack.add(n)
+            n = n.l
+    def hasNext(self) -> bool:
+        return not self.stack.isEmpty()
+    def next(self) -> int:
+        n = self.stack.pop()
+        self.pushLeft(n.r)
+        return n.v
+
+class Main:
+    static def main():
+        root = new T(50)
+        for x in [30, 70, 20, 40, 60, 80, 35]:
+            root.insert(x)
+        it = new InOrder(root)
+        print("first three:", it.next(), it.next(), it.next())
+        rest = ""
+        while it.hasNext():
+            rest += str(it.next()) + " "
+        print("the rest:", rest)
+</textarea>
+<p>Only O(height) memory is used, and we can stop after three items without visiting the rest. That's <dfn>laziness</dfn>: do work only when asked.</p>
+
+<h2>Filtering lazily</h2>
+<p>Iterators compose: a filter iterator wraps another and skips items that don't match.</p>
+<textarea class="code" data-lang="quill" data-run>
+interface IntIterator:
+    def hasNext(self) -> bool
+    def next(self) -> int
+
+interface IntTest:
+    def test(self, x: int) -> bool
+
+class Counting < IntIterator:
+    n: int
+    def hasNext(self) -> bool:
+        return true                     # infinite!
+    def next(self) -> int:
+        self.n += 1
+        return self.n
+
+class IsPrime < IntTest:
+    def test(self, x: int) -> bool:
+        if x < 2:
+            return false
+        d = 2
+        while d * d <= x:
+            if x % d == 0:
+                return false
+            d += 1
+        return true
+
+class Filter < IntIterator:
+    src: IntIterator
+    t: IntTest
+    peeked: bool
+    value: int
+    def init(self, src: IntIterator, t: IntTest):
+        self.src = src
+        self.t = t
+    def hasNext(self) -> bool:
+        while not self.peeked and self.src.hasNext():
+            v = self.src.next()
+            if self.t.test(v):
+                self.value = v
+                self.peeked = true
+        return self.peeked
+    def next(self) -> int:
+        if not self.hasNext():
+            throw new Error("no more items")
+        self.peeked = false
+        return self.value
+
+class Main:
+    static def main():
+        primes = new Filter(new Counting(), new IsPrime())
+        line = ""
+        for i in range(15):
+            line += str(primes.next()) + " "
+        print("first 15 primes from an infinite sequence:", line)
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Changing a list's size inside a <code>for</code> loop over it: the loop's size was fixed at the start.</li>
+<li>Calling <code>next()</code> without checking <code>hasNext()</code>.</li>
+<li>Making a linked structure indexable and then looping with <code>get(i)</code>: O(n²). Give it an iterator.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write a <code>Chars</code> view over a string so <code>for c in new Chars("quill")</code> loops over its characters.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Chars:
+    s: str
+    def init(self, s: str):
+        self.s = s
+    def size(self) -> int:
+        return self.s.length()
+    def get(self, i: int) -> str:
+        return self.s.charAt(i)
+
+class Main:
+    static def main():
+        for c in new Chars("quill"):
+            print(c)
+</textarea></details></li>
+<li><p>Write a <code>Take</code> iterator that stops after n items of another iterator, and use it to print the first 5 squares from an infinite squares iterator.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does <code>x[i] = v</code> call on your class?</summary><p><code>x.set(i, v)</code>.</p></details>
+<details><summary>Why use an iterator instead of <code>get(i)</code> for a linked list?</summary><p>Each step is O(1) instead of walking from the head every time.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>get</code>/<code>set</code> enable indexing; <code>size</code>/<code>get</code> enable <code>for</code> and <code>len</code>.</li>
+<li>Views compute items on demand instead of copying.</li>
+<li>Iterators (<code>hasNext</code>/<code>next</code>) walk any structure lazily and compose.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

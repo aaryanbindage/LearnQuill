@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stacks, queues and deques</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="38-stacks-queues">
+<main><article>
+<h1>Stacks, queues and deques</h1>
+<p class="lede">Some of the most useful data structures are defined not by what they store but by the order things come out. A stack gives back the newest item first, like a pile of plates. A queue gives back the oldest, like a line at a shop. Undo buttons, web browsers, compilers, printers and operating systems are full of them.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Build a generic stack and use it for undo, bracket matching and expression evaluation.</li>
+<li>Build an O(1) queue with a circular buffer.</li>
+<li>Build a deque (double-ended queue) and use it for a sliding window.</li>
+<li>Choose the right structure for a problem.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>Stacks: last in, first out</h2>
+<p>A stack has two main operations: <code>push</code> puts an item on top, <code>pop</code> takes the top item off. <code>peek</code> looks at the top without removing it. A <code>List</code> makes a perfect stack, since adding and removing at the end are both O(1):</p>
+<textarea class="code" data-lang="quill" data-module="stack.ql">
+class Stack[T]:
+    items: List[T]
+    def init(self):
+        self.items = new List[T]()
+    def push(self, x: T):
+        self.items.add(x)
+    def pop(self) -> T:
+        if self.items.isEmpty():
+            throw new Error("pop from an empty stack")
+        return self.items.pop()
+    def peek(self) -> T:
+        if self.items.isEmpty():
+            throw new Error("peek at an empty stack")
+        return self.items[self.items.size() - 1]
+    def isEmpty(self) -> bool:
+        return self.items.isEmpty()
+    def size(self) -> int:
+        return self.items.size()
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring stack
+
+class Main:
+    static def main():
+        s = new Stack[str]()
+        s.push("first")
+        s.push("second")
+        s.push("third")
+        print("top:", s.peek())
+        while not s.isEmpty():
+            print(s.pop())
+</textarea>
+<p>You've used a stack all along without knowing: the <dfn>call stack</dfn>. Each method call pushes a frame; each return pops one. That's why infinite recursion is called a “stack overflow”.</p>
+
+<h3>Undo</h3>
+<p>Every editing action is pushed onto an undo stack. Undo pops the latest action and pushes it onto a redo stack:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring stack
+
+class Editor:
+    text: str
+    undos: Stack[str]
+    redos: Stack[str]
+    def init(self):
+        self.text = ""
+        self.undos = new Stack[str]()
+        self.redos = new Stack[str]()
+    def type(self, s: str):
+        self.undos.push(self.text)
+        self.redos = new Stack[str]()    # new typing clears the redo history
+        self.text += s
+    def undo(self):
+        if not self.undos.isEmpty():
+            self.redos.push(self.text)
+            self.text = self.undos.pop()
+    def redo(self):
+        if not self.redos.isEmpty():
+            self.undos.push(self.text)
+            self.text = self.redos.pop()
+
+class Main:
+    static def main():
+        e = new Editor()
+        e.type("Hello")
+        e.type(", world")
+        e.type("!!!")
+        print(e.text)
+        e.undo()
+        print(e.text)
+        e.undo()
+        print(e.text)
+        e.redo()
+        print(e.text)
+</textarea>
+
+<h3>Matching brackets</h3>
+<p>Is <code>{[()()]}</code> balanced? Push every opening bracket. For every closing bracket, pop and check it matches. At the end, the stack must be empty. Compilers and code editors do exactly this.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring stack
+
+class Brackets:
+    static def balanced(s: str) -> bool:
+        st = new Stack[str]()
+        pairs = {")" -> "(", "]" -> "[", "}" -> "{"}
+        for i in range(s.length()):
+            c = s.charAt(i)
+            if c == "(" or c == "[" or c == "{":
+                st.push(c)
+            elif pairs.has(c):
+                if st.isEmpty() or st.pop() != pairs[c]:
+                    return false
+        return st.isEmpty()
+
+class Main:
+    static def main():
+        for s in ["{[()()]}", "([)]", "((", "print(xs[i])", ""]:
+            print(("'" + s + "'").padRight(16, " "), Brackets.balanced(s))
+</textarea>
+
+<h3>Evaluating expressions</h3>
+<p>In <dfn>reverse Polish notation</dfn> the operator comes after its operands: <code>3 4 + 2 *</code> means (3 + 4) × 2. With a stack, evaluating it is a few lines: numbers are pushed; an operator pops two numbers and pushes the result. Many calculators and virtual machines work this way, including the one you'll build in lesson 70.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring stack
+
+class Rpn:
+    static def eval(expr: str) -> int:
+        st = new Stack[int]()
+        for tok in expr.split(" "):
+            if tok == "+" or tok == "-" or tok == "*" or tok == "/":
+                b = st.pop()
+                a = st.pop()
+                if tok == "+":
+                    st.push(a + b)
+                elif tok == "-":
+                    st.push(a - b)
+                elif tok == "*":
+                    st.push(a * b)
+                else:
+                    st.push(a / b)
+            else:
+                st.push(tok.toInt())
+        return st.pop()
+
+class Main:
+    static def main():
+        print(Rpn.eval("3 4 + 2 *"))
+        print(Rpn.eval("5 1 2 + 4 * + 3 -"))
+</textarea>
+
+<h2>Queues: first in, first out</h2>
+<p>A queue adds at the back (<code>enqueue</code>) and removes from the front (<code>dequeue</code>). Using a <code>List</code> with <code>removeAt(0)</code> would make every dequeue O(n), as you saw in lesson 36. The fix is a <dfn>circular buffer</dfn>: a fixed array with a <code>head</code> index that moves forward, wrapping around to 0 at the end. Nothing ever shifts.</p>
+<pre>  capacity 8, head = 5, count = 4
+  ┌───┬───┬───┬───┬───┬───┬───┬───┐
+  │ g │ h │   │   │   │ e │ f │   │ ← wait: e f g h, wrapping round
+  └───┴───┴───┴───┴───┴───┴───┴───┘
+                        ▲ head</pre>
+<textarea class="code" data-lang="quill" data-module="queue.ql">
+class Queue[T]:
+    buf: Array[T]
+    head: int
+    count: int
+
+    def init(self):
+        self.buf = new Array[T](4)
+
+    def enqueue(self, x: T):
+        if self.count == self.buf.length:
+            self.grow()
+        self.buf[(self.head + self.count) % self.buf.length] = x
+        self.count += 1
+
+    def dequeue(self) -> T:
+        if self.count == 0:
+            throw new Error("dequeue from an empty queue")
+        x = self.buf[self.head]
+        self.head = (self.head + 1) % self.buf.length
+        self.count -= 1
+        return x
+
+    def peek(self) -> T:
+        if self.count == 0:
+            throw new Error("peek at an empty queue")
+        return self.buf[self.head]
+
+    private def grow(self):
+        bigger = new Array[T](self.buf.length * 2)
+        for i in range(self.count):
+            bigger[i] = self.buf[(self.head + i) % self.buf.length]
+        self.buf = bigger
+        self.head = 0
+
+    def size(self) -> int:
+        return self.count
+    def isEmpty(self) -> bool:
+        return self.count == 0
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring queue
+
+class Main:
+    static def main():
+        q = new Queue[str]()
+        for name in ["ann", "bo", "cy"]:
+            q.enqueue(name)
+        print("serving", q.dequeue())
+        q.enqueue("di")
+        q.enqueue("ed")
+        q.enqueue("flo")            # grows past 4, wrapping correctly
+        while not q.isEmpty():
+            print("serving", q.dequeue())
+</textarea>
+
+<h3>Simulating a line</h3>
+<p>Queues model anything that waits: customers, print jobs, network packets, tasks for threads. Here's a tiny supermarket simulation with a single checkout:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring queue
+bring std.random
+
+class Main:
+    static def main():
+        r = new Random(3)
+        line = new Queue[int]()     # each entry is the minute the customer arrived
+        busyUntil = 0
+        served = 0
+        totalWait = 0
+        longest = 0
+        for minute in range(120):
+            if r.nextInt(10) < 4:               # 40% chance someone arrives
+                line.enqueue(minute)
+            if minute >= busyUntil and not line.isEmpty():
+                arrived = line.dequeue()
+                totalWait += minute - arrived
+                served += 1
+                busyUntil = minute + r.between(1, 3)
+            longest = longest.max(line.size())
+        print("served", served, "customers")
+        print("average wait", float(totalWait) / served, "minutes")
+        print("longest line", longest, "- still waiting:", line.size())
+</textarea>
+
+<div class="quiz"><p>A printer receives jobs and prints them in the order they arrived. Which structure?</p>
+<button>Stack</button><button data-correct>Queue</button><button>Neither</button>
+<p class="why">First come, first served: that's a queue. A stack would print the newest job first.</p></div>
+
+<h2>Deques: both ends</h2>
+<p>A <dfn>deque</dfn> (say “deck”) adds and removes at both ends in O(1). It's a circular buffer whose head can also move backwards. It can act as a stack or a queue, and it solves “sliding window” problems neatly. Here's the classic one: the maximum of every window of k numbers, in O(n) total. The deque holds indexes of candidates, with values decreasing from front to back.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Deque:
+    buf: Array[int]
+    head: int
+    count: int
+    def init(self, cap: int):
+        self.buf = new Array[int](cap)
+    def pushBack(self, x: int):
+        self.buf[(self.head + self.count) % self.buf.length] = x
+        self.count += 1
+    def popBack(self) -> int:
+        self.count -= 1
+        return self.buf[(self.head + self.count) % self.buf.length]
+    def popFront(self) -> int:
+        x = self.buf[self.head]
+        self.head = (self.head + 1) % self.buf.length
+        self.count -= 1
+        return x
+    def front(self) -> int:
+        return self.buf[self.head]
+    def back(self) -> int:
+        return self.buf[(self.head + self.count - 1) % self.buf.length]
+    def isEmpty(self) -> bool:
+        return self.count == 0
+
+class Main:
+    static def windowMax(xs: List[int], k: int) -> List[int]:
+        out = new List[int]()
+        d = new Deque(xs.size())
+        for i in range(xs.size()):
+            if not d.isEmpty() and d.front() <= i - k:
+                d.popFront()                         # fell out of the window
+            while not d.isEmpty() and xs[d.back()] <= xs[i]:
+                d.popBack()                          # can never be the max again
+            d.pushBack(i)
+            if i >= k - 1:
+                out.add(xs[d.front()])
+        return out
+
+    static def main():
+        temps = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5]
+        parts = new List[str]()
+        for m in Main.windowMax(temps, 3):
+            parts.add(str(m))
+        print(" ".join(parts))
+</textarea>
+<p>Printing a <code>List</code> directly shows only an object address, so we join its items into a string first.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Building a queue on <code>removeAt(0)</code>: fine for ten items, quadratic for a million.</li>
+<li>Popping an empty stack. Check <code>isEmpty()</code> or catch the error.</li>
+<li>Forgetting the <code>% length</code> when computing positions in a circular buffer.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Use a stack to reverse the words of a sentence.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring stack
+
+class Main:
+    static def main():
+        s = new Stack[str]()
+        for w in "the quick brown fox".split(" "):
+            s.push(w)
+        out = new List[str]()
+        while not s.isEmpty():
+            out.add(s.pop())
+        print(" ".join(out))
+</textarea></details></li>
+<li><p>Implement a queue using two stacks (an “in” stack and an “out” stack). When “out” is empty, move everything from “in” to “out”. Why is each operation O(1) amortised?</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring stack
+
+class TwoStackQueue:
+    inbox: Stack[int]
+    outbox: Stack[int]
+    def init(self):
+        self.inbox = new Stack[int]()
+        self.outbox = new Stack[int]()
+    def enqueue(self, x: int):
+        self.inbox.push(x)
+    def dequeue(self) -> int:
+        if self.outbox.isEmpty():
+            while not self.inbox.isEmpty():
+                self.outbox.push(self.inbox.pop())
+        return self.outbox.pop()
+
+class Main:
+    static def main():
+        q = new TwoStackQueue()
+        q.enqueue(1)
+        q.enqueue(2)
+        print(q.dequeue())
+        q.enqueue(3)
+        print(q.dequeue(), q.dequeue())
+</textarea>
+<p>Each item is pushed and popped at most twice in total (once per stack), so n operations cost O(n) overall.</p></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>LIFO or FIFO: which is a stack?</summary><p>LIFO, last in, first out. A queue is FIFO.</p></details>
+<details><summary>How does a circular buffer avoid shifting?</summary><p>The front is a moving index that wraps around with <code>%</code>, so removing from the front just advances it.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Stack: push/pop at one end. Undo, brackets, expression evaluation, the call stack.</li>
+<li>Queue: add at the back, remove at the front. Use a circular buffer for O(1).</li>
+<li>Deque: both ends in O(1); great for sliding windows.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

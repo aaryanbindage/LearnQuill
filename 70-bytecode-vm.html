@@ -1,0 +1,1507 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build a language 5: bytecode and a virtual machine</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="70-bytecode-vm">
+<main><article>
+<h1>Build a language 5: bytecode and a virtual machine</h1>
+<p class="lede">Walking a tree is simple but slow: every step follows pointers, looks up variable names in maps and allocates environments. Python, Ruby, Lua, Java and JavaScript engines all take another route: <em>compile</em> the tree into a flat list of simple instructions, <dfn>bytecode</dfn>, and run it on a <dfn>virtual machine</dfn>. You'll build both, then profile and tune the VM until it runs Pip about three times faster than the tree-walker.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Understand stack machines and design a bytecode instruction set.</li>
+<li>Compile expressions, variables, <code>if</code> and <code>while</code> to bytecode, with jump patching.</li>
+<li>Resolve variable names to numbered slots at compile time.</li>
+<li>Write the VM's fetch–decode–execute loop, and a disassembler.</li>
+<li>Measure, profile and speed up an interpreter.</li>
+</ul><p class="time">About 80 minutes.</p></section>
+
+<h2>Stack machines</h2>
+<p>Our VM has no registers; instructions take their operands from a <dfn>stack</dfn> and push their result. To compute <code>1 + 2 * 3</code>: push 1, push 2, push 3, multiply (pops 3 and 2, pushes 6), add (pops 6 and 1, pushes 7). The order is exactly a post-order walk of the tree: children first, then the operator. Watch a tiny stack machine do it:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        program = ["push 1", "push 2", "push 3", "mul", "add", "push 10", "sub"]   # (1 + 2 * 3) - 10
+        stack = new List[int]()
+        for ins in program:
+            p = ins.split(" ")
+            if p[0] == "push":
+                stack.add(p[1].toInt())
+            else:
+                b = stack.pop()
+                a = stack.pop()
+                if p[0] == "add":
+                    stack.add(a + b)
+                elif p[0] == "sub":
+                    stack.add(a - b)
+                else:
+                    stack.add(a * b)
+            shown = new List[str]()
+            for x in stack:
+                shown.add(str(x))
+            print(ins.padRight(8, " "), "stack: [" + ", ".join(shown) + "]")
+</textarea>
+<p>No tree, no recursion: just a loop over a list. That flatness is what makes VMs fast. (Quill's own compiler does a similar flattening when it generates LLVM IR, lesson 29, but into register-based instructions that become real machine code.)</p>
+
+<h2>Pip's instruction set</h2>
+<table>
+<tr><th>Instruction</th><th>Effect</th></tr>
+<tr><td><code>CONST k</code></td><td>push constant number <code>k</code> from the constant table</td></tr>
+<tr><td><code>NIL</code> <code>TRUE</code> <code>FALSE</code></td><td>push that value</td></tr>
+<tr><td><code>LOAD s</code> / <code>STORE s</code></td><td>push variable slot <code>s</code> / pop into slot <code>s</code></td></tr>
+<tr><td><code>ADD SUB MUL DIV MOD</code></td><td>pop two, push the result</td></tr>
+<tr><td><code>EQ NE LT LE GT GE</code></td><td>pop two, push a boolean</td></tr>
+<tr><td><code>NEG NOT</code></td><td>pop one, push the result</td></tr>
+<tr><td><code>JUMP a</code></td><td>continue at address <code>a</code></td></tr>
+<tr><td><code>JUMP_IF_FALSE a</code></td><td>pop; if falsy, continue at <code>a</code></td></tr>
+<tr><td><code>AND a</code> / <code>OR a</code></td><td>if the top value decides the answer, keep it and jump to <code>a</code>; otherwise pop it</td></tr>
+<tr><td><code>LIST n</code> <code>INDEX</code> <code>SET_INDEX</code></td><td>build a list from n values; read or write an element</td></tr>
+<tr><td><code>CALL name n</code></td><td>call a built-in with n arguments</td></tr>
+<tr><td><code>PRINT</code> <code>POP</code> <code>HALT</code></td><td>print the top value; discard it; stop</td></tr>
+</table>
+
+<h2>Variables become numbers</h2>
+<p>The tree-walker looks up <code>total</code> by name, in a chain of maps, every time it's used. But which <code>total</code> a name refers to never changes while the program runs; it's decided by where the code is written (lexical scope again). So the compiler can resolve each name <em>once</em>, at compile time, to a slot number. At run time <code>LOAD 3</code> is just an array index. The compiler keeps a stack of scopes (name → slot) mirroring the environments the tree-walker would have created; when a block ends, its slots are freed for reuse.</p>
+
+<h2>Jumps and patching</h2>
+<p><code>if</code> and <code>while</code> become jumps. There's a puzzle: when compiling <code>if cond { … }</code>, we emit <code>JUMP_IF_FALSE</code> <em>before</em> compiling the body, so we don't yet know where the body ends. The fix is <dfn>backpatching</dfn>: emit the jump with a placeholder target, remember where it is, compile the body, then go back and fill in the real address.</p>
+<textarea class="code" data-lang="text">
+while i < 3 { print i  i = i + 1 }
+
+  top:  LOAD i; CONST 3; LT
+        JUMP_IF_FALSE exit      ← target unknown when emitted: patched later
+        LOAD i; PRINT
+        LOAD i; CONST 1; ADD; STORE i
+        JUMP top                ← backwards: target already known
+  exit: …
+</textarea>
+
+<h2>The compiler</h2>
+<p>It reuses lesson 69's lexer, nodes and parser unchanged, then walks the tree once, emitting instructions. Note how short each case is compared with the evaluator: the compiler only decides <em>what</em> to do; the VM does it.</p>
+<textarea class="code" data-lang="quill" data-module="lexer.ql">
+class Token:
+    kind: str                # "num" "str" "id" "kw" "op" "nl" "eof"
+    text: str
+    line: int
+    def init(self, kind: str, text: str, line: int):
+        self.kind = kind
+        self.text = text
+        self.line = line
+    def toString(self) -&gt; str:
+        if self.kind == "nl" or self.kind == "eof":
+            return self.kind
+        return self.kind + ":" + self.text
+
+class PipError &lt; Error:
+    line: int
+    def init(self, line: int, msg: str):
+        super.init("line " + str(line) + ": " + msg)
+        self.line = line
+
+class Lexer:
+    src: str
+    pos: int
+    line: int
+    depth: int               # open ( and [ : newlines inside them don't end statements
+    tokens: List[Token]
+    keywords: Set[str]
+
+    def init(self, src: str):
+        self.src = src
+        self.line = 1
+        self.tokens = new List[Token]()
+        self.keywords = new Set[str]()
+        for k in ["let", "fn", "return", "if", "else", "while", "print", "true", "false", "nil", "and", "or", "not"]:
+            self.keywords.add(k)
+
+    static def isDigit(c: str) -&gt; bool:
+        return c != "" and c.byteAt(0) &gt;= 48 and c.byteAt(0) &lt;= 57
+
+    static def isAlpha(c: str) -&gt; bool:
+        if c == "":
+            return false
+        b = c.byteAt(0)
+        return (b &gt;= 65 and b &lt;= 90) or (b &gt;= 97 and b &lt;= 122) or b == 95
+
+    def peek(self, ahead: int) -&gt; str:
+        i = self.pos + ahead
+        if i &gt;= self.src.length():
+            return ""
+        return self.src.charAt(i)
+
+    def add(self, kind: str, text: str):
+        self.tokens.add(new Token(kind, text, self.line))
+
+    def endLine(self):
+        if self.depth == 0 and not self.tokens.isEmpty() and self.tokens[self.tokens.size() - 1].kind != "nl":
+            self.add("nl", "")
+
+    def tokenize(self) -&gt; List[Token]:
+        while self.pos &lt; self.src.length():
+            c = self.peek(0)
+            if c == " " or c == "\t" or c == "\r":
+                self.pos += 1
+            elif c == "#":
+                while self.pos &lt; self.src.length() and self.peek(0) != "\n":
+                    self.pos += 1
+            elif c == "\n":
+                self.endLine()
+                self.line += 1
+                self.pos += 1
+            elif Lexer.isDigit(c):
+                start = self.pos
+                while Lexer.isDigit(self.peek(0)):
+                    self.pos += 1
+                if self.peek(0) == "." and Lexer.isDigit(self.peek(1)):
+                    self.pos += 1
+                    while Lexer.isDigit(self.peek(0)):
+                        self.pos += 1
+                self.add("num", self.src.substring(start, self.pos))
+            elif Lexer.isAlpha(c):
+                start = self.pos
+                while Lexer.isAlpha(self.peek(0)) or Lexer.isDigit(self.peek(0)):
+                    self.pos += 1
+                word = self.src.substring(start, self.pos)
+                if self.keywords.has(word):
+                    self.add("kw", word)
+                else:
+                    self.add("id", word)
+            elif c == "\"":
+                self.pos += 1
+                start = self.pos
+                while self.peek(0) != "\"":
+                    if self.peek(0) == "" or self.peek(0) == "\n":
+                        throw new PipError(self.line, "unterminated string")
+                    self.pos += 1
+                self.add("str", self.src.substring(start, self.pos))
+                self.pos += 1
+            else:
+                two = c + self.peek(1)
+                if two == "==" or two == "!=" or two == "&lt;=" or two == "&gt;=":
+                    self.add("op", two)
+                    self.pos += 2
+                elif "+-*/%&lt;&gt;=(){}[],".contains(c):
+                    if c == "(" or c == "[":
+                        self.depth += 1
+                    elif (c == ")" or c == "]") and self.depth &gt; 0:
+                        self.depth -= 1
+                    self.add("op", c)
+                    self.pos += 1
+                else:
+                    throw new PipError(self.line, "unexpected character '" + c + "'")
+        self.endLine()
+        self.add("eof", "")
+        return self.tokens
+</textarea>
+<textarea class="code" data-lang="quill" data-module="ast.ql">
+bring lexer
+
+# ---------- values ----------
+class Value:
+    kind: str                # "num" "str" "bool" "nil" "list" "fn" "native"
+    num: float
+    s: str
+    b: bool
+    items: List[Value]
+    fn: FnExpr
+    closure: Env
+
+    static def number(n: float) -&gt; Value:
+        v = new Value()
+        v.kind = "num"
+        v.num = n
+        return v
+    static def text(s: str) -&gt; Value:
+        v = new Value()
+        v.kind = "str"
+        v.s = s
+        return v
+    static def boolean(b: bool) -&gt; Value:
+        v = new Value()
+        v.kind = "bool"
+        v.b = b
+        return v
+    static def nil() -&gt; Value:
+        v = new Value()
+        v.kind = "nil"
+        return v
+    static def native(name: str) -&gt; Value:
+        v = new Value()
+        v.kind = "native"
+        v.s = name
+        return v
+
+    def truthy(self) -&gt; bool:
+        if self.kind == "nil":
+            return false
+        if self.kind == "bool":
+            return self.b
+        return true
+
+    def equals(self, o: Value) -&gt; bool:
+        if self.kind != o.kind:
+            return false
+        if self.kind == "num":
+            return self.num == o.num
+        if self.kind == "str":
+            return self.s == o.s
+        if self.kind == "bool":
+            return self.b == o.b
+        if self.kind == "nil":
+            return true
+        return self == o            # lists and functions: same object
+
+    def show(self) -&gt; str:
+        if self.kind == "num":
+            if self.num == self.num.floor() and self.num.abs() &lt; 1000000000000000.0:
+                return str(self.num.floor())
+            return str(self.num)
+        if self.kind == "str":
+            return self.s
+        if self.kind == "bool":
+            return str(self.b)
+        if self.kind == "nil":
+            return "nil"
+        if self.kind == "list":
+            parts = new List[str]()
+            for x in self.items:
+                parts.add(x.show())
+            return "[" + ", ".join(parts) + "]"
+        if self.kind == "fn":
+            return "&lt;fn " + self.fn.name + "&gt;"
+        return "&lt;builtin " + self.s + "&gt;"
+
+# ---------- environments ----------
+class Env:
+    vars: Map[str, Value]
+    parent: Env
+    def init(self, parent: Env):
+        self.vars = new Map[str, Value]()
+        self.parent = parent
+    def define(self, name: str, v: Value):
+        self.vars[name] = v
+    def lookup(self, name: str, line: int) -&gt; Value:
+        e = self
+        while e != null:
+            if e.vars.has(name):
+                return e.vars[name]
+            e = e.parent
+        throw new PipError(line, "undefined variable '" + name + "'")
+    def assign(self, name: str, v: Value, line: int):
+        e = self
+        while e != null:
+            if e.vars.has(name):
+                e.vars[name] = v
+                return
+            e = e.parent
+        throw new PipError(line, "assignment to undefined variable '" + name + "' (use let)")
+
+class Ctx:                       # interpreter-wide state
+    depth: int
+    out: List[str]
+    def init(self):
+        self.out = new List[str]()
+
+class ReturnSignal &lt; Error:
+    value: Value
+    def init(self, v: Value):
+        super.init("return outside a function")
+        self.value = v
+
+# ---------- expressions ----------
+abstract class Expr:
+    line: int
+    abstract def show(self) -&gt; str
+    abstract def eval(self, cx: Ctx, env: Env) -&gt; Value
+
+class Num &lt; Expr:
+    value: float
+    def init(self, line: int, v: float):
+        self.line = line
+        self.value = v
+    def show(self) -&gt; str:
+        return Value.number(self.value).show()
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        return Value.number(self.value)
+
+class Str &lt; Expr:
+    value: str
+    def init(self, line: int, v: str):
+        self.line = line
+        self.value = v
+    def show(self) -&gt; str:
+        return "\"" + self.value + "\""
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        return Value.text(self.value)
+
+class Lit &lt; Expr:                # true false nil
+    word: str
+    def init(self, line: int, w: str):
+        self.line = line
+        self.word = w
+    def show(self) -&gt; str:
+        return self.word
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        if self.word == "nil":
+            return Value.nil()
+        return Value.boolean(self.word == "true")
+
+class Var &lt; Expr:
+    name: str
+    def init(self, line: int, name: str):
+        self.line = line
+        self.name = name
+    def show(self) -&gt; str:
+        return self.name
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        return env.lookup(self.name, self.line)
+
+class Unary &lt; Expr:
+    op: str
+    e: Expr
+    def init(self, line: int, op: str, e: Expr):
+        self.line = line
+        self.op = op
+        self.e = e
+    def show(self) -&gt; str:
+        return "(" + self.op + " " + self.e.show() + ")"
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        v = self.e.eval(cx, env)
+        if self.op == "not":
+            return Value.boolean(not v.truthy())
+        if v.kind != "num":
+            throw new PipError(self.line, "can't negate a " + v.kind)
+        return Value.number(-v.num)
+
+class Binary &lt; Expr:
+    op: str
+    l: Expr
+    r: Expr
+    def init(self, line: int, op: str, l: Expr, r: Expr):
+        self.line = line
+        self.op = op
+        self.l = l
+        self.r = r
+    def show(self) -&gt; str:
+        return "(" + self.op + " " + self.l.show() + " " + self.r.show() + ")"
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        op = self.op
+        if op == "and":                              # short-circuit: maybe skip the right side
+            a = self.l.eval(cx, env)
+            if not a.truthy():
+                return a
+            return self.r.eval(cx, env)
+        if op == "or":
+            a = self.l.eval(cx, env)
+            if a.truthy():
+                return a
+            return self.r.eval(cx, env)
+        a = self.l.eval(cx, env)
+        b = self.r.eval(cx, env)
+        if op == "==":
+            return Value.boolean(a.equals(b))
+        if op == "!=":
+            return Value.boolean(not a.equals(b))
+        if op == "+" and (a.kind == "str" or b.kind == "str"):
+            return Value.text(a.show() + b.show())
+        if op == "+" and a.kind == "list" and b.kind == "list":
+            v = new Value()
+            v.kind = "list"
+            v.items = a.items.copy()
+            for x in b.items:
+                v.items.add(x)
+            return v
+        if a.kind != "num" or b.kind != "num":
+            throw new PipError(self.line, "can't use '" + op + "' on " + a.kind + " and " + b.kind)
+        x = a.num
+        y = b.num
+        if op == "+":
+            return Value.number(x + y)
+        if op == "-":
+            return Value.number(x - y)
+        if op == "*":
+            return Value.number(x * y)
+        if op == "/" or op == "%":
+            if y == 0.0:
+                throw new PipError(self.line, "division by zero")
+            if op == "/":
+                return Value.number(x / y)
+            return Value.number(x - y * (x / y).floor())
+        if op == "&lt;":
+            return Value.boolean(x &lt; y)
+        if op == "&lt;=":
+            return Value.boolean(x &lt;= y)
+        if op == "&gt;":
+            return Value.boolean(x &gt; y)
+        return Value.boolean(x &gt;= y)
+
+class ListLit &lt; Expr:
+    items: List[Expr]
+    def init(self, line: int, items: List[Expr]):
+        self.line = line
+        self.items = items
+    def show(self) -&gt; str:
+        parts = new List[str]()
+        for e in self.items:
+            parts.add(e.show())
+        return "[" + " ".join(parts) + "]"
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        v = new Value()
+        v.kind = "list"
+        v.items = new List[Value]()
+        for e in self.items:
+            v.items.add(e.eval(cx, env))
+        return v
+
+class Index &lt; Expr:
+    target: Expr
+    index: Expr
+    def init(self, line: int, t: Expr, i: Expr):
+        self.line = line
+        self.target = t
+        self.index = i
+    def show(self) -&gt; str:
+        return "(index " + self.target.show() + " " + self.index.show() + ")"
+    def position(self, cx: Ctx, env: Env, list: Value) -&gt; int:
+        if list.kind != "list" and list.kind != "str":
+            throw new PipError(self.line, "can't index a " + list.kind)
+        i = self.index.eval(cx, env)
+        if i.kind != "num":
+            throw new PipError(self.line, "index must be a number")
+        n = i.num.floor()
+        size = 0
+        if list.kind == "list":
+            size = list.items.size()
+        else:
+            size = list.s.length()
+        if n &lt; 0 or n &gt;= size:
+            throw new PipError(self.line, "index " + str(n) + " out of range (size " + str(size) + ")")
+        return n
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        t = self.target.eval(cx, env)
+        n = self.position(cx, env, t)
+        if t.kind == "str":
+            return Value.text(t.s.charAt(n))
+        return t.items[n]
+
+class FnExpr &lt; Expr:
+    name: str
+    params: List[str]
+    body: List[Stmt]
+    def init(self, line: int, name: str, params: List[str], body: List[Stmt]):
+        self.line = line
+        self.name = name
+        self.params = params
+        self.body = body
+    def show(self) -&gt; str:
+        return "(fn " + self.name + " (" + " ".join(self.params) + ") ...)"
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        v = new Value()
+        v.kind = "fn"
+        v.fn = self
+        v.closure = env                  # remember where it was made: a closure
+        return v
+
+class Call &lt; Expr:
+    callee: Expr
+    args: List[Expr]
+    def init(self, line: int, callee: Expr, args: List[Expr]):
+        self.line = line
+        self.callee = callee
+        self.args = args
+    def show(self) -&gt; str:
+        parts = new List[str]()
+        parts.add(self.callee.show())
+        for a in self.args:
+            parts.add(a.show())
+        return "(call " + " ".join(parts) + ")"
+    def eval(self, cx: Ctx, env: Env) -&gt; Value:
+        f = self.callee.eval(cx, env)
+        vals = new List[Value]()
+        for a in self.args:
+            vals.add(a.eval(cx, env))
+        if f.kind == "native":
+            return Builtins.call(f.s, vals, self.line)
+        if f.kind != "fn":
+            throw new PipError(self.line, "can't call a " + f.kind)
+        if vals.size() != f.fn.params.size():
+            throw new PipError(self.line, f.fn.name + " takes " + str(f.fn.params.size()) + " argument(s), got " + str(vals.size()))
+        if cx.depth &gt; 150:
+            throw new PipError(self.line, "too much recursion in " + f.fn.name)
+        local = new Env(f.closure)
+        for i in range(vals.size()):
+            local.define(f.fn.params[i], vals[i])
+        cx.depth += 1
+        try:
+            for s in f.fn.body:
+                s.exec(cx, local)
+        catch ReturnSignal as r:
+            cx.depth -= 1
+            return r.value
+        cx.depth -= 1
+        return Value.nil()
+
+class Builtins:
+    static def install(env: Env):
+        for name in ["len", "str", "push", "pop", "range", "floor", "sqrt"]:
+            env.define(name, Value.native(name))
+
+    static def call(name: str, a: List[Value], line: int) -&gt; Value:
+        if name == "len" and a.size() == 1:
+            if a[0].kind == "list":
+                return Value.number(float(a[0].items.size()))
+            if a[0].kind == "str":
+                return Value.number(float(a[0].s.length()))
+        if name == "str" and a.size() == 1:
+            return Value.text(a[0].show())
+        if name == "push" and a.size() == 2 and a[0].kind == "list":
+            a[0].items.add(a[1])
+            return a[0]
+        if name == "pop" and a.size() == 1 and a[0].kind == "list" and not a[0].items.isEmpty():
+            return a[0].items.pop()
+        if name == "range" and a.size() == 1 and a[0].kind == "num":
+            v = new Value()
+            v.kind = "list"
+            v.items = new List[Value]()
+            for i in range(a[0].num.floor()):
+                v.items.add(Value.number(float(i)))
+            return v
+        if name == "floor" and a.size() == 1 and a[0].kind == "num":
+            return Value.number(float(a[0].num.floor()))
+        if name == "sqrt" and a.size() == 1 and a[0].kind == "num" and a[0].num &gt;= 0.0:
+            return Value.number(Builtins.root(a[0].num))
+        throw new PipError(line, "bad arguments to " + name + "()")
+
+    static def root(x: float) -&gt; float:          # Newton's method
+        if x == 0.0:
+            return 0.0
+        g = x
+        for i in range(60):
+            g = (g + x / g) / 2.0
+        return g
+
+# ---------- statements ----------
+abstract class Stmt:
+    line: int
+    abstract def exec(self, cx: Ctx, env: Env)
+
+class Print &lt; Stmt:
+    e: Expr
+    def init(self, line: int, e: Expr):
+        self.line = line
+        self.e = e
+    def exec(self, cx: Ctx, env: Env):
+        print(self.e.eval(cx, env).show())
+
+class Let &lt; Stmt:
+    name: str
+    e: Expr
+    def init(self, line: int, name: str, e: Expr):
+        self.line = line
+        self.name = name
+        self.e = e
+    def exec(self, cx: Ctx, env: Env):
+        env.define(self.name, self.e.eval(cx, env))
+
+class Assign &lt; Stmt:
+    name: str
+    e: Expr
+    def init(self, line: int, name: str, e: Expr):
+        self.line = line
+        self.name = name
+        self.e = e
+    def exec(self, cx: Ctx, env: Env):
+        env.assign(self.name, self.e.eval(cx, env), self.line)
+
+class SetIndex &lt; Stmt:
+    target: Index
+    e: Expr
+    def init(self, line: int, t: Index, e: Expr):
+        self.line = line
+        self.target = t
+        self.e = e
+    def exec(self, cx: Ctx, env: Env):
+        list = self.target.target.eval(cx, env)
+        if list.kind != "list":
+            throw new PipError(self.line, "can only assign into a list")
+        n = self.target.position(cx, env, list)
+        list.items[n] = self.e.eval(cx, env)
+
+class ExprStmt &lt; Stmt:
+    e: Expr
+    def init(self, line: int, e: Expr):
+        self.line = line
+        self.e = e
+    def exec(self, cx: Ctx, env: Env):
+        self.e.eval(cx, env)
+
+class Block &lt; Stmt:
+    body: List[Stmt]
+    def init(self, line: int, body: List[Stmt]):
+        self.line = line
+        self.body = body
+    def exec(self, cx: Ctx, env: Env):
+        inner = new Env(env)                 # a new scope for the block
+        for s in self.body:
+            s.exec(cx, inner)
+
+class If &lt; Stmt:
+    cond: Expr
+    then: Block
+    other: Stmt                              # a Block, another If, or null
+    def init(self, line: int, c: Expr, t: Block, o: Stmt):
+        self.line = line
+        self.cond = c
+        self.then = t
+        self.other = o
+    def exec(self, cx: Ctx, env: Env):
+        if self.cond.eval(cx, env).truthy():
+            self.then.exec(cx, env)
+        elif self.other != null:
+            self.other.exec(cx, env)
+
+class While &lt; Stmt:
+    cond: Expr
+    body: Block
+    def init(self, line: int, c: Expr, b: Block):
+        self.line = line
+        self.cond = c
+        self.body = b
+    def exec(self, cx: Ctx, env: Env):
+        while self.cond.eval(cx, env).truthy():
+            self.body.exec(cx, env)
+
+class Return &lt; Stmt:
+    e: Expr
+    def init(self, line: int, e: Expr):
+        self.line = line
+        self.e = e
+    def exec(self, cx: Ctx, env: Env):
+        v = Value.nil()
+        if self.e != null:
+            v = self.e.eval(cx, env)
+        throw new ReturnSignal(v)
+</textarea>
+<textarea class="code" data-lang="quill" data-module="parser.ql">
+bring lexer
+bring ast
+
+class Parser:
+    toks: List[Token]
+    pos: int
+    def init(self, toks: List[Token]):
+        self.toks = toks
+
+    def peek(self) -&gt; Token:
+        return self.toks[self.pos]
+    def advance(self) -&gt; Token:
+        t = self.toks[self.pos]
+        if t.kind != "eof":
+            self.pos += 1
+        return t
+    def check(self, text: str) -&gt; bool:
+        t = self.peek()
+        return (t.kind == "op" or t.kind == "kw") and t.text == text
+    def match(self, text: str) -&gt; bool:
+        if self.check(text):
+            self.advance()
+            return true
+        return false
+    def expect(self, text: str, what: str) -&gt; Token:
+        if not self.check(text):
+            self.fail("expected " + what)
+        return self.advance()
+    def fail(self, msg: str):
+        t = self.peek()
+        found = "'" + t.text + "'"
+        if t.kind == "nl":
+            found = "end of line"
+        elif t.kind == "eof":
+            found = "end of input"
+        throw new PipError(t.line, msg + ", found " + found)
+    def skipLines(self):
+        while self.peek().kind == "nl":
+            self.advance()
+
+    # ---------- statements ----------
+    def program(self) -&gt; List[Stmt]:
+        out = new List[Stmt]()
+        self.skipLines()
+        while self.peek().kind != "eof":
+            out.add(self.statement())
+            self.skipLines()
+        return out
+
+    def endStatement(self):
+        if self.peek().kind == "nl":
+            self.advance()
+        elif not self.check("}") and self.peek().kind != "eof":
+            self.fail("expected end of line")
+
+    def block(self) -&gt; Block:
+        line = self.expect("{", "'{'").line
+        body = new List[Stmt]()
+        self.skipLines()
+        while not self.check("}"):
+            if self.peek().kind == "eof":
+                self.fail("missing '}'")
+            body.add(self.statement())
+            self.skipLines()
+        self.advance()
+        return new Block(line, body)
+
+    def statement(self) -&gt; Stmt:
+        t = self.peek()
+        if self.match("let"):
+            name = self.advance()
+            if name.kind != "id":
+                throw new PipError(name.line, "expected a variable name after let")
+            self.expect("=", "'='")
+            s: Stmt = new Let(t.line, name.text, self.expression())
+            self.endStatement()
+            return s
+        if self.match("print"):
+            s: Stmt = new Print(t.line, self.expression())
+            self.endStatement()
+            return s
+        if self.match("if"):
+            return self.ifRest(t.line)
+        if self.match("while"):
+            c = self.expression()
+            return new While(t.line, c, self.block())
+        if self.check("fn") and self.toks[self.pos + 1].kind == "id":
+            self.advance()
+            name = self.advance().text
+            f = self.function(t.line, name)
+            self.endStatement()
+            return new Let(t.line, name, f)
+        if self.match("return"):
+            e: Expr = null
+            if self.peek().kind != "nl" and not self.check("}"):
+                e = self.expression()
+            s: Stmt = new Return(t.line, e)
+            self.endStatement()
+            return s
+        if self.check("{"):
+            return self.block()
+        e = self.expression()
+        if self.match("="):
+            value = self.expression()
+            self.endStatement()
+            if e instanceof Var:
+                return new Assign(t.line, (e as Var).name, value)
+            if e instanceof Index:
+                return new SetIndex(t.line, e as Index, value)
+            throw new PipError(t.line, "can't assign to " + e.show())
+        self.endStatement()
+        return new ExprStmt(t.line, e)
+
+    def ifRest(self, line: int) -&gt; Stmt:
+        c = self.expression()
+        then = self.block()
+        if self.peek().kind == "nl" and self.toks[self.pos + 1].kind == "kw" and self.toks[self.pos + 1].text == "else":
+            self.advance()
+        other: Stmt = null
+        if self.match("else"):
+            if self.match("if"):
+                other = self.ifRest(self.peek().line)
+            else:
+                other = self.block()
+        return new If(line, c, then, other)
+
+    def function(self, line: int, name: str) -&gt; FnExpr:
+        self.expect("(", "'(' after the function name")
+        params = new List[str]()
+        if not self.check(")"):
+            while true:
+                p = self.advance()
+                if p.kind != "id":
+                    throw new PipError(p.line, "expected a parameter name")
+                params.add(p.text)
+                if not self.match(","):
+                    break
+        self.expect(")", "')'")
+        return new FnExpr(line, name, params, self.block().body)
+
+    # ---------- expressions, lowest precedence first ----------
+    def expression(self) -&gt; Expr:
+        return self.orExpr()
+
+    def orExpr(self) -&gt; Expr:
+        e = self.andExpr()
+        while self.check("or"):
+            t = self.advance()
+            e = new Binary(t.line, "or", e, self.andExpr())
+        return e
+
+    def andExpr(self) -&gt; Expr:
+        e = self.equality()
+        while self.check("and"):
+            t = self.advance()
+            e = new Binary(t.line, "and", e, self.equality())
+        return e
+
+    def equality(self) -&gt; Expr:
+        e = self.comparison()
+        while self.check("==") or self.check("!="):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.comparison())
+        return e
+
+    def comparison(self) -&gt; Expr:
+        e = self.term()
+        while self.check("&lt;") or self.check("&lt;=") or self.check("&gt;") or self.check("&gt;="):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.term())
+        return e
+
+    def term(self) -&gt; Expr:
+        e = self.factor()
+        while self.check("+") or self.check("-"):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.factor())
+        return e
+
+    def factor(self) -&gt; Expr:
+        e = self.unary()
+        while self.check("*") or self.check("/") or self.check("%"):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.unary())
+        return e
+
+    def unary(self) -&gt; Expr:
+        if self.check("-") or self.check("not"):
+            t = self.advance()
+            return new Unary(t.line, t.text, self.unary())
+        return self.call()
+
+    def call(self) -&gt; Expr:
+        e = self.primary()
+        while true:
+            if self.check("("):
+                t = self.advance()
+                args = new List[Expr]()
+                if not self.check(")"):
+                    while true:
+                        args.add(self.expression())
+                        if not self.match(","):
+                            break
+                self.expect(")", "')' after arguments")
+                e = new Call(t.line, e, args)
+            elif self.check("["):
+                t = self.advance()
+                i = self.expression()
+                self.expect("]", "']'")
+                e = new Index(t.line, e, i)
+            else:
+                return e
+
+    def primary(self) -&gt; Expr:
+        t = self.peek()
+        if t.kind == "num":
+            self.advance()
+            return new Num(t.line, t.text.toFloat())
+        if t.kind == "str":
+            self.advance()
+            return new Str(t.line, t.text)
+        if t.kind == "id":
+            self.advance()
+            return new Var(t.line, t.text)
+        if self.match("true") or self.match("false") or self.match("nil"):
+            return new Lit(t.line, t.text)
+        if self.match("("):
+            e = self.expression()
+            self.expect(")", "')'")
+            return e
+        if self.match("["):
+            items = new List[Expr]()
+            if not self.check("]"):
+                while true:
+                    items.add(self.expression())
+                    if not self.match(","):
+                        break
+            self.expect("]", "']'")
+            return new ListLit(t.line, items)
+        if self.match("fn"):
+            return self.function(t.line, "anonymous")
+        self.fail("expected a value")
+        return null
+</textarea>
+<textarea class="code" data-lang="quill" data-module="compiler.ql">
+bring parser
+
+class Chunk:                          # compiled code
+    code: List[int]                   # opcodes and their operands
+    lines: List[int]                  # source line of each code entry
+    consts: List[Value]               # numbers and strings used by the code
+    slots: int                        # how many variable slots the VM needs
+    def init(self):
+        self.code = new List[int]()
+        self.lines = new List[int]()
+        self.consts = new List[Value]()
+
+class Op:                             # opcode numbers, and their names for printing
+    static def names() -&gt; List[str]:
+        return ["CONST", "NIL", "TRUE", "FALSE", "LOAD", "STORE", "POP", "ADD", "SUB", "MUL", "DIV", "MOD",
+                "NEG", "NOT", "EQ", "NE", "LT", "LE", "GT", "GE", "JUMP", "JUMP_IF_FALSE", "AND", "OR",
+                "PRINT", "LIST", "INDEX", "SET_INDEX", "CALL", "HALT"]
+    static def code(name: str) -&gt; int:
+        return Op.names().indexOf(name)
+    static def operands(op: int) -&gt; int:          # how many numbers follow the opcode
+        n = Op.names()[op]
+        if n == "CALL":
+            return 2
+        if n == "CONST" or n == "LOAD" or n == "STORE" or n == "JUMP" or n == "JUMP_IF_FALSE" or n == "AND" or n == "OR" or n == "LIST":
+            return 1
+        return 0
+
+class Compiler:
+    chunk: Chunk
+    scopes: List[Map[str, int]]       # names visible at this point -&gt; slot numbers
+    next: int                         # next free slot
+    ops: Map[str, int]
+
+    def init(self):
+        self.chunk = new Chunk()
+        self.scopes = new List[Map[str, int]]()
+        self.scopes.add(new Map[str, int]())
+        self.ops = new Map[str, int]()
+        names = Op.names()
+        for i in range(names.size()):
+            self.ops[names[i]] = i
+
+    static def compile(prog: List[Stmt]) -&gt; Chunk:
+        c = new Compiler()
+        last = 1
+        for s in prog:
+            c.stmt(s)
+            last = s.line
+        c.emit("HALT", last)
+        return c.chunk
+
+    def emit(self, op: str, line: int) -&gt; int:
+        self.chunk.code.add(self.ops[op])
+        self.chunk.lines.add(line)
+        return self.chunk.code.size() - 1
+    def arg(self, n: int, line: int):
+        self.chunk.code.add(n)
+        self.chunk.lines.add(line)
+    def constant(self, v: Value, line: int):
+        self.chunk.consts.add(v)
+        self.emit("CONST", line)
+        self.arg(self.chunk.consts.size() - 1, line)
+    def jump(self, op: str, line: int) -&gt; int:     # emit a jump with a placeholder target
+        self.emit(op, line)
+        self.arg(-1, line)
+        return self.chunk.code.size() - 1
+    def patch(self, at: int):                      # point a jump at the current position
+        self.chunk.code[at] = self.chunk.code.size()
+
+    def resolve(self, name: str, line: int) -&gt; int:
+        i = self.scopes.size() - 1
+        while i &gt;= 0:
+            if self.scopes[i].has(name):
+                return self.scopes[i][name]
+            i -= 1
+        throw new PipError(line, "undefined variable '" + name + "'")
+
+    def declare(self, name: str) -&gt; int:
+        top = self.scopes[self.scopes.size() - 1]
+        if not top.has(name):
+            top[name] = self.next
+            self.next += 1
+            if self.next &gt; self.chunk.slots:
+                self.chunk.slots = self.next
+        return top[name]
+
+    # ---------- statements ----------
+    def stmt(self, s: Stmt):
+        if s instanceof Print:
+            self.expr((s as Print).e)
+            self.emit("PRINT", s.line)
+        elif s instanceof Let:
+            l = s as Let
+            self.expr(l.e)                  # compile the value first: let x = x + 1 sees the outer x
+            self.emit("STORE", s.line)
+            self.arg(self.declare(l.name), s.line)
+        elif s instanceof Assign:
+            a = s as Assign
+            self.expr(a.e)
+            self.emit("STORE", s.line)
+            self.arg(self.resolve(a.name, s.line), s.line)
+        elif s instanceof SetIndex:
+            si = s as SetIndex
+            self.expr(si.target.target)
+            self.expr(si.target.index)
+            self.expr(si.e)
+            self.emit("SET_INDEX", s.line)
+        elif s instanceof ExprStmt:
+            self.expr((s as ExprStmt).e)
+            self.emit("POP", s.line)
+        elif s instanceof Block:
+            self.block((s as Block).body)
+        elif s instanceof If:
+            f = s as If
+            self.expr(f.cond)
+            toElse = self.jump("JUMP_IF_FALSE", s.line)
+            self.block(f.then.body)
+            if f.other == null:
+                self.patch(toElse)
+            else:
+                toEnd = self.jump("JUMP", s.line)
+                self.patch(toElse)
+                self.stmt(f.other)
+                self.patch(toEnd)
+        elif s instanceof While:
+            w = s as While
+            top = self.chunk.code.size()
+            self.expr(w.cond)
+            exit = self.jump("JUMP_IF_FALSE", s.line)
+            self.block(w.body.body)
+            self.emit("JUMP", s.line)
+            self.arg(top, s.line)               # back to the condition
+            self.patch(exit)
+        else:
+            throw new PipError(s.line, "the bytecode compiler doesn't support functions yet")
+
+    def block(self, body: List[Stmt]):
+        self.scopes.add(new Map[str, int]())
+        saved = self.next
+        for s in body:
+            self.stmt(s)
+        self.scopes.pop()
+        self.next = saved                       # the block's slots can be reused
+
+    # ---------- expressions ----------
+    def expr(self, e: Expr):
+        if e instanceof Num:
+            self.constant(Value.number((e as Num).value), e.line)
+        elif e instanceof Str:
+            self.constant(Value.text((e as Str).value), e.line)
+        elif e instanceof Lit:
+            w = (e as Lit).word
+            if w == "nil":
+                self.emit("NIL", e.line)
+            elif w == "true":
+                self.emit("TRUE", e.line)
+            else:
+                self.emit("FALSE", e.line)
+        elif e instanceof Var:
+            self.emit("LOAD", e.line)
+            self.arg(self.resolve((e as Var).name, e.line), e.line)
+        elif e instanceof Unary:
+            u = e as Unary
+            self.expr(u.e)
+            if u.op == "-":
+                self.emit("NEG", e.line)
+            else:
+                self.emit("NOT", e.line)
+        elif e instanceof Binary:
+            b = e as Binary
+            if b.op == "and" or b.op == "or":   # keep the left value; skip the right if decided
+                self.expr(b.l)
+                skip = self.jump(b.op.upper(), e.line)
+                self.expr(b.r)
+                self.patch(skip)
+                return
+            self.expr(b.l)
+            self.expr(b.r)
+            table = {"+" -&gt; "ADD", "-" -&gt; "SUB", "*" -&gt; "MUL", "/" -&gt; "DIV", "%" -&gt; "MOD", "==" -&gt; "EQ",
+                     "!=" -&gt; "NE", "&lt;" -&gt; "LT", "&lt;=" -&gt; "LE", "&gt;" -&gt; "GT", "&gt;=" -&gt; "GE"}
+            self.emit(table[b.op], e.line)
+        elif e instanceof ListLit:
+            items = (e as ListLit).items
+            for x in items:
+                self.expr(x)
+            self.emit("LIST", e.line)
+            self.arg(items.size(), e.line)
+        elif e instanceof Index:
+            ix = e as Index
+            self.expr(ix.target)
+            self.expr(ix.index)
+            self.emit("INDEX", e.line)
+        elif e instanceof Call:
+            c = e as Call
+            if not (c.callee instanceof Var):
+                throw new PipError(e.line, "the bytecode compiler can only call built-ins")
+            for a in c.args:
+                self.expr(a)
+            self.chunk.consts.add(Value.text((c.callee as Var).name))
+            self.emit("CALL", e.line)
+            self.arg(self.chunk.consts.size() - 1, e.line)
+            self.arg(c.args.size(), e.line)
+        else:
+            throw new PipError(e.line, "the bytecode compiler doesn't support functions yet")
+
+class Disasm:
+    static def show(c: Chunk) -&gt; str:
+        names = Op.names()
+        out = new List[str]()
+        pc = 0
+        while pc &lt; c.code.size():
+            op = c.code[pc]
+            s = str(pc).padLeft(4, "0") + "  line " + str(c.lines[pc]).padRight(3, " ") + names[op].padRight(14, " ")
+            n = Op.operands(op)
+            if n &gt;= 1:
+                s += str(c.code[pc + 1])
+                if names[op] == "CONST":
+                    v = c.consts[c.code[pc + 1]]
+                    if v.kind == "str":
+                        s += "    (\"" + v.show() + "\")"
+                    else:
+                        s += "    (" + v.show() + ")"
+                if names[op] == "CALL":
+                    s += " " + str(c.code[pc + 2]) + "  (" + c.consts[c.code[pc + 1]].show() + ", args)"
+            out.add(s)
+            pc += 1 + n
+        return "\n".join(out)
+</textarea>
+
+<h2>The virtual machine</h2>
+<p>The VM is one loop: <strong>fetch</strong> the opcode at <code>pc</code>, <strong>decode</strong> it (the <code>if</code>/<code>elif</code> chain), <strong>execute</strong> it, repeat. This version is already tuned; the next section explains each trick and how much it bought.</p>
+<textarea class="code" data-lang="quill" data-module="vm.ql">
+bring std.console
+bring compiler
+
+# A stack machine. Numbers are kept "unboxed": a stack entry is either a raw
+# float (vals[i] == null) or a Value object. Arithmetic on numbers never
+# allocates; a Value is only made when a number goes into a list, a built-in
+# or print.
+class VM:
+    chunk: Chunk
+    nums: Array[float]
+    vals: Array[Value]
+    sp: int
+    slotNums: Array[float]
+    slotVals: Array[Value]
+    slotSet: Array[bool]
+    code: Array[int]                  # the bytecode, copied into a plain array
+    constNum: Array[float]            # numeric constants, pre-unboxed
+    constIsNum: Array[bool]
+    steps: int
+    yes: Value
+    no: Value
+    none: Value
+
+    def init(self, chunk: Chunk):
+        self.chunk = chunk
+        self.nums = new Array[float](256)
+        self.vals = new Array[Value](256)
+        n = chunk.slots + 1
+        self.slotNums = new Array[float](n)
+        self.slotVals = new Array[Value](n)
+        self.slotSet = new Array[bool](n)
+        self.yes = Value.boolean(true)
+        self.no = Value.boolean(false)
+        self.none = Value.nil()
+        self.code = new Array[int](chunk.code.size())
+        for i in range(chunk.code.size()):
+            self.code[i] = chunk.code[i]
+        k = chunk.consts.size() + 1
+        self.constNum = new Array[float](k)
+        self.constIsNum = new Array[bool](k)
+        for i in range(chunk.consts.size()):
+            if chunk.consts[i].kind == "num":
+                self.constIsNum[i] = true
+                self.constNum[i] = chunk.consts[i].num
+
+    def fail(self, at: int, msg: str):            # look the line up only when there's an error
+        throw new PipError(self.chunk.lines[at], msg)
+
+    def pushNum(self, x: float):
+        if self.sp == 256:
+            throw new PipError(0, "stack overflow")
+        self.nums[self.sp] = x
+        self.vals[self.sp] = null
+        self.sp += 1
+
+    def push(self, v: Value):
+        if v.kind == "num":
+            self.pushNum(v.num)
+            return
+        if self.sp == 256:
+            throw new PipError(0, "stack overflow")
+        self.vals[self.sp] = v
+        self.sp += 1
+
+    def pop(self) -&gt; Value:                         # boxes a number if needed
+        self.sp -= 1
+        v = self.vals[self.sp]
+        if v == null:
+            return Value.number(self.nums[self.sp])
+        self.vals[self.sp] = null
+        return v
+
+    def popNum(self, at: int, what: str) -&gt; float:
+        self.sp -= 1
+        v = self.vals[self.sp]
+        if v != null:
+            self.vals[self.sp] = null
+            self.fail(at, "can't use " + what + " on a " + v.kind)
+        return self.nums[self.sp]
+
+    def truthyAt(self, i: int) -&gt; bool:
+        v = self.vals[i]
+        return v == null or v.truthy()              # every number is truthy
+
+    def bool(self, b: bool) -&gt; Value:
+        if b:
+            return self.yes
+        return self.no
+
+    def run(self):
+        code = self.code
+        pc = 0
+        while true:
+            at = pc
+            op = code[pc]
+            pc += 1
+            self.steps += 1
+            if op == 4:                                 # LOAD slot
+                s = code[pc]
+                pc += 1
+                if not self.slotSet[s]:
+                    self.fail(at, "variable used before it was set")
+                if self.slotVals[s] == null:
+                    self.pushNum(self.slotNums[s])
+                else:
+                    self.push(self.slotVals[s])
+            elif op == 0:                                   # CONST k
+                k = code[pc]
+                pc += 1
+                if self.constIsNum[k]:
+                    self.pushNum(self.constNum[k])
+                else:
+                    self.push(self.chunk.consts[k])
+            elif op == 5:                                 # STORE slot
+                s = code[pc]
+                pc += 1
+                self.sp -= 1
+                self.slotSet[s] = true
+                self.slotNums[s] = self.nums[self.sp]
+                self.slotVals[s] = self.vals[self.sp]
+                self.vals[self.sp] = null
+            elif op &gt;= 7 and op &lt;= 11:                    # ADD SUB MUL DIV MOD
+                if op == 7 and (self.vals[self.sp - 1] != null or self.vals[self.sp - 2] != null):
+                    b = self.pop()
+                    a = self.pop()
+                    if a.kind != "str" and b.kind != "str":
+                        self.fail(at, "can't use '+' on " + a.kind + " and " + b.kind)
+                    self.push(Value.text(a.show() + b.show()))
+                else:
+                    y = self.popNum(at, "arithmetic")
+                    x = self.popNum(at, "arithmetic")
+                    if op == 7:
+                        self.pushNum(x + y)
+                    elif op == 8:
+                        self.pushNum(x - y)
+                    elif op == 9:
+                        self.pushNum(x * y)
+                    else:
+                        if y == 0.0:
+                            self.fail(at, "division by zero")
+                        if op == 10:
+                            self.pushNum(x / y)
+                        else:
+                            self.pushNum(x - y * (x / y).floor())
+            elif op &gt;= 16 and op &lt;= 19:                   # LT LE GT GE
+                y = self.popNum(at, "comparison")
+                x = self.popNum(at, "comparison")
+                r = false
+                if op == 16:
+                    r = x &lt; y
+                elif op == 17:
+                    r = x &lt;= y
+                elif op == 18:
+                    r = x &gt; y
+                else:
+                    r = x &gt;= y
+                self.push(self.bool(r))
+            elif op == 21:                                # JUMP_IF_FALSE addr
+                t = self.truthyAt(self.sp - 1)
+                self.pop()
+                if t:
+                    pc += 1
+                else:
+                    pc = code[pc]
+            elif op == 20:                                # JUMP addr
+                pc = code[pc]
+            elif op == 14 or op == 15:                    # EQ NE
+                eq = false
+                if self.vals[self.sp - 1] == null and self.vals[self.sp - 2] == null:
+                    eq = self.nums[self.sp - 1] == self.nums[self.sp - 2]
+                    self.sp -= 2
+                else:
+                    b = self.pop()
+                    a = self.pop()
+                    eq = a.equals(b)
+                self.push(self.bool(eq == (op == 14)))
+            elif op == 22 or op == 23:                    # AND / OR addr: keep the value if it decides
+                if self.truthyAt(self.sp - 1) == (op == 23):
+                    pc = code[pc]
+                else:
+                    self.pop()
+                    pc += 1
+            elif op == 12:                                # NEG
+                self.pushNum(-self.popNum(at, "'-'"))
+            elif op == 13:                                # NOT
+                t = self.truthyAt(self.sp - 1)
+                self.pop()
+                self.push(self.bool(not t))
+            elif op == 6:                                 # POP
+                self.pop()
+            elif op == 24:                                # PRINT
+                print(self.pop().show())
+            elif op == 1:                                 # NIL
+                self.push(self.none)
+            elif op == 2 or op == 3:                      # TRUE FALSE
+                self.push(self.bool(op == 2))
+            elif op == 25:                                # LIST n
+                n = code[pc]
+                pc += 1
+                v = new Value()
+                v.kind = "list"
+                v.items = new List[Value]()
+                for i in range(n):
+                    v.items.add(null)
+                i = n - 1
+                while i &gt;= 0:
+                    v.items[i] = self.pop()
+                    i -= 1
+                self.push(v)
+            elif op == 26 or op == 27:                    # INDEX, SET_INDEX
+                val: Value = null
+                if op == 27:
+                    val = self.pop()
+                n = self.popNum(at, "a non-number as an index").floor()
+                list = self.pop()
+                if list.kind != "list":
+                    self.fail(at, "can't index a " + list.kind)
+                if n &lt; 0 or n &gt;= list.items.size():
+                    self.fail(at, "index " + str(n) + " out of range (size " + str(list.items.size()) + ")")
+                if op == 26:
+                    self.push(list.items[n])
+                else:
+                    list.items[n] = val
+            elif op == 28:                                # CALL name argc
+                name = self.chunk.consts[code[pc]].s
+                argc = code[pc + 1]
+                pc += 2
+                args = new List[Value]()
+                for i in range(argc):
+                    args.add(null)
+                i = argc - 1
+                while i &gt;= 0:
+                    args[i] = self.pop()
+                    i -= 1
+                self.push(Builtins.call(name, args, self.chunk.lines[at]))
+            else:                                         # HALT
+                return
+
+class Bytecode:
+    static def run(src: str, showCode: bool):
+        try:
+            prog = new Parser(new Lexer(src).tokenize()).program()
+            chunk = Compiler.compile(prog)
+            if showCode:
+                print(Disasm.show(chunk))
+                print("--- output ---")
+            vm = new VM(chunk)
+            vm.run()
+            print("(" + str(vm.steps) + " instructions executed)")
+        catch PipError as e:
+            print("error:", e.message)
+
+    static def runInput(showCode: bool):  # the program is the input
+        lines = new List[str]()
+        line = Console.readLine()
+        while line != null:
+            lines.add(line)
+            line = Console.readLine()
+        Bytecode.run("\n".join(lines), showCode)
+</textarea>
+
+<h2>Compiling and running Pip</h2>
+<p>As in lesson 69, the Pip program is in the Input box. <code>runInput(true)</code> prints the disassembled bytecode before running it:</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="let i = 0\nlet total = 0\nwhile i &lt; 5 {\n    if i % 2 == 0 {\n        total = total + i\n    }\n    i = i + 1\n}\nprint &quot;total: &quot; + total">
+bring vm
+
+class Main:
+    static def main():
+        Bytecode.runInput(true)
+</textarea>
+<p>Follow the jumps by hand: <code>JUMP_IF_FALSE</code> after <code>LT</code> leaves the loop; the one after <code>EQ</code> skips the <code>if</code> body; the backward <code>JUMP</code> returns to the condition. And <code>total</code> and <code>i</code> are slots 1 and 0: no names anywhere at run time.</p>
+
+<h3>Same language, same answers</h3>
+<p>The VM must behave exactly like the tree-walker, errors included. Short-circuit <code>and</code>/<code>or</code> become jumps that skip the right side:</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="let xs = [3, 1, 2]\npush(xs, 10)\nxs[0] = 7\nprint xs\nprint len(xs) &gt; 3 and &quot;long list&quot;\nprint nil or &quot;fallback&quot;\nlet s = 0\n{\n    let s = 5\n    print s\n}\nprint s\nlet n = 7\nif n % 2 == 0 { print &quot;even&quot; } else if n &gt; 5 { print &quot;big odd&quot; } else { print &quot;odd&quot; }\nprint xs[9]">
+bring vm
+
+class Main:
+    static def main():
+        Bytecode.runInput(false)
+</textarea>
+
+<div class="quiz"><p>Why can the compiler turn variable names into slot numbers?</p>
+<button>Pip only allows 256 variables</button><button data-correct>Which variable a name refers to depends only on where the code is written, so it can be worked out before running</button><button>Slot numbers are stored in the source</button>
+<p class="why">Lexical scope is static. Resolving it once at compile time removes every map lookup from the hot loop.</p></div>
+
+<h2>Making it fast: a measured story</h2>
+<p>Here's what happened building this VM, timed natively (<code>quill build -O2</code>) on a loop that runs a million times, adding up multiples of 3 or 5, 21.2 million VM instructions in all. The tree-walker from lesson 69 takes <strong>0.54 s</strong>.</p>
+<table>
+<tr><th>Version</th><th>Time</th><th>What changed</th></tr>
+<tr><td>1. Straightforward VM</td><td>0.63 s</td><td>Stack as a growing <code>List[Value]</code>, a new <code>Value</code> for every result, line number fetched every instruction. <strong>Slower than the tree-walker!</strong></td></tr>
+<tr><td>2. Fewer allocations</td><td>0.44 s</td><td>Fixed-size array stack with a stack pointer; shared <code>true</code>/<code>false</code>/<code>nil</code> objects; line numbers looked up only when an error happens.</td></tr>
+<tr><td>3. Unboxed numbers</td><td>0.38 s</td><td>The stack keeps raw floats beside object references, so arithmetic never allocates. A <code>Value</code> is made only when a number goes into a list, a built-in or <code>print</code>.</td></tr>
+<tr><td>4. Profile-guided</td><td><strong>0.17 s</strong></td><td>The profiler said 24% of the time was in <code>List[int].get</code> fetching bytecode and 10% in string compares (<code>kind == "num"</code>). Copying the code into an <code>Array[int]</code> and pre-unboxing numeric constants fixed both.</td></tr>
+</table>
+<textarea class="code" data-lang="sh">
+quill build -O2 -o bench bench.ql
+./bench &amp;                       # start it, then sample it for one second (macOS)
+sample $! 1 -file profile.txt
+# Sort by top of stack:
+#   List[int].get     36
+#   VM.run            30
+#   _tlv_get_addr     18
+#   VM.push           14
+#   strcmp            14
+</textarea>
+<p>Three lessons hide in that table. <strong>Bytecode alone isn't magic</strong>: version 1 moved the costs around without removing them. <strong>Allocation is the enemy</strong> of interpreter speed in a reference-counted host. And <strong>measure, don't guess</strong>: reordering the dispatch chain (an obvious-sounding idea) changed nothing, while the profiler pointed straight at the two real costs. Lesson 75 covers profiling in depth.</p>
+<div class="callout"><span class="label">Going further</span><p>Production VMs go much further: NaN-boxing (packing every value into 64 bits), computed-goto dispatch, inline caches, and finally just-in-time compilation to machine code, which is how JavaScript engines run tight loops at nearly native speed. Quill skips the VM entirely and compiles straight to machine code through LLVM.</p></div>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Forgetting to patch a forward jump, leaving the <code>-1</code> placeholder: the VM jumps to nonsense.</li>
+<li>Stack imbalance: an expression statement that leaves its value on the stack (we emit <code>POP</code>), or a branch that pushes in one path but not the other.</li>
+<li>Popping operands in the wrong order: <code>SUB</code> must pop <code>b</code> first, then <code>a</code>, to compute <code>a - b</code>.</li>
+<li>Letting the VM's behaviour drift from the tree-walker. Run the same tests through both.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p><strong>Constant folding</strong>: when both sides of a <code>Binary</code> are <code>Num</code> nodes, compute the result in the compiler and emit a single <code>CONST</code>. Compare the disassembly of <code>print 60 * 60 * 24</code> before and after.</p></li>
+<li><p><strong>A superinstruction</strong>: <code>i = i + 1</code> compiles to four instructions. Add <code>INC slot</code> and make the compiler emit it for <code>x = x + 1</code>. How many instructions does the loop example save?</p></li>
+<li><p><strong>Functions</strong>: compile each function body into its own code, add <code>CALL_FN</code> and <code>RETURN</code>, and give the VM a stack of <dfn>call frames</dfn> (return address, and where this call's slots start). Start without closures: functions may only use their parameters, their own <code>let</code>s and globals.</p></li>
+<li><p>Make <code>Disasm.show</code> print the variable name next to each <code>LOAD</code>/<code>STORE</code>. (The compiler will need to record slot names.)</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>In what order does a stack machine evaluate <code>a + b * c</code>?</summary><p>Push a, push b, push c, multiply, add: operands first, then operators (post-order).</p></details>
+<details><summary>What is backpatching?</summary><p>Emitting a forward jump with a placeholder target, then filling in the address once the code it skips has been compiled.</p></details>
+<details><summary>Why was the first VM slower than the tree-walker?</summary><p>It still allocated on nearly every instruction and did extra work per step; the profile, not the design, decides speed.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Bytecode flattens the tree into a list of simple stack instructions.</li>
+<li>The compiler resolves names to slots and patches jump targets.</li>
+<li>The VM is a fetch–decode–execute loop over that list.</li>
+<li>Speed came from removing allocation and fixing what the profiler showed: 3.2× faster than the tree-walker.</li>
+<li>Next: put it all together in project 6.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

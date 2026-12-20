@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desktop apps with quill web app</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="73-desktop-apps">
+<main><article>
+<h1>Desktop apps with quill web app</h1>
+<p class="lede">The same site you built in lesson 72 can become an app with its own window, icon and menu, which people download and double-click. <code>quill web app</code> wraps your pages in a small native launcher for macOS, Windows or Linux. This lesson builds an app, explains what's inside the bundle, and covers the part people forget: getting it onto other people's computers.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Bundle a site as a desktop app for each platform.</li>
+<li>Understand what a web-view app is, and its trade-offs.</li>
+<li>Design an app that works offline and remembers data.</li>
+<li>Generate an app's data with Quill at build time.</li>
+<li>Package and distribute it: icons, versions, signing.</li>
+</ul><p class="time">About 50 minutes.</p></section>
+
+<h2>One command</h2>
+<textarea class="code" data-lang="sh">
+cd mysite
+quill web app
+# bundled Mysite for mac:
+#   build/app/Mysite.app
+#   build/app/Mysite-macos.zip
+
+quill web app --target linux
+# bundled Mysite for linux:
+#   build/app/Mysite
+#   build/app/Mysite-linux.tar.gz
+</textarea>
+<p>Open <code>Mysite.app</code> and your site appears in its own window, with native menus (copy, paste, quit, full screen). Links within the site stay in the window; links to other websites open in the user's browser.</p>
+
+<h2>What's inside</h2>
+<textarea class="code" data-lang="text">
+Mysite.app/
+  Contents/
+    Info.plist           # name, bundle id, version, icon: what macOS reads
+    MacOS/Mysite         # a tiny native launcher (universal: Apple Silicon + Intel)
+    Resources/site/      # your built dist/ folder
+    _CodeSignature/      # an ad hoc signature
+</textarea>
+<table>
+<tr><th>Target</th><th>The window comes from</th><th>You get</th></tr>
+<tr><td><code>mac</code></td><td>the system's WebKit (the engine inside Safari)</td><td><code>Name.app</code> and a zip. Needs the Xcode command line tools to build.</td></tr>
+<tr><td><code>windows</code></td><td>Microsoft Edge in app mode (built into Windows 10 and 11)</td><td>a folder with <code>Name.exe</code> and a zip. Needs a MinGW cross compiler on Mac or Linux: <code>brew install mingw-w64</code>.</td></tr>
+<tr><td><code>linux</code></td><td>Chromium, Chrome, Edge or Brave in app mode, else the default browser</td><td>a launcher script, a <code>.desktop</code> file and a <code>.tar.gz</code>.</td></tr>
+</table>
+<p>This is the same idea as Electron or Tauri apps: the interface is HTML, CSS and JavaScript in a web view. Because the platform already has a web engine, the bundle is tiny (the launcher is a few hundred kilobytes) instead of shipping a whole browser.</p>
+
+<h3>Options</h3>
+<textarea class="code" data-lang="sh">
+quill web app --name "Unit Converter" --id com.example.units \
+              --version 1.2.0 --icon art/icon.png --size 900x640 \
+              --target mac -o release/
+</textarea>
+<p><code>--id</code> is the bundle identifier, a reverse-domain name that must stay the same across versions (the OS uses it to recognise your app). The icon should be a square PNG, 512×512 or larger; <code>static/icon.png</code> is used automatically if present.</p>
+
+<div class="quiz"><p>Why is a <code>quill web app</code> bundle so much smaller than a typical Electron app?</p>
+<button>It compresses the HTML</button><button data-correct>It uses the web engine the operating system already has, instead of shipping its own browser</button><button>It doesn't include the site</button>
+<p class="why">Electron bundles Chromium (around 100 MB). A system web view adds only a small launcher.</p></div>
+
+<h2>Designing for an app</h2>
+<p>An app is a static site with different expectations: it should work offline, remember what the user did, and feel like one screen rather than a set of pages. With no server, all three are JavaScript's job:</p>
+<ul>
+<li><strong>Offline</strong>: everything is bundled, so it just works, as long as you don't load scripts or fonts from the internet.</li>
+<li><strong>Remembering</strong>: <code>localStorage</code> keeps small amounts of data between launches.</li>
+<li><strong>One screen</strong>: show and hide sections with JavaScript instead of linking between pages.</li>
+</ul>
+<p>And Quill's part? <em>Generating</em> the app at build time: the layout, and any data the app needs. Here's a unit converter. Quill computes the conversion table once and writes it as a JSON file the JavaScript loads; the page has one input and a result list.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.web
+
+class Unit:
+    name: str
+    group: str
+    toBase: float                     # how many base units one of these is
+    def init(self, name: str, group: str, toBase: float):
+        self.name = name
+        self.group = group
+        self.toBase = toBase
+
+class App:
+    static def units() -> List[Unit]:
+        return [new Unit("millimetre", "length", 0.001), new Unit("centimetre", "length", 0.01),
+                new Unit("metre", "length", 1.0), new Unit("kilometre", "length", 1000.0),
+                new Unit("inch", "length", 0.0254), new Unit("foot", "length", 0.3048),
+                new Unit("mile", "length", 1609.344), new Unit("gram", "mass", 0.001),
+                new Unit("kilogram", "mass", 1.0), new Unit("pound", "mass", 0.45359237),
+                new Unit("ounce", "mass", 0.028349523125)]
+
+    static def data(us: List[Unit]) -> str:
+        rows = new List[str]()
+        for u in us:
+            rows.add("  {\"name\": \"" + u.name + "\", \"group\": \"" + u.group + "\", \"toBase\": " + str(u.toBase) + "}")
+        return "[\n" + ",\n".join(rows) + "\n]\n"
+
+    static def page(us: List[Unit]) -> str:
+        select = Html.el("select").id("from")
+        for u in us:
+            select.add(Html.el("option").attr("value", u.name).text(u.name + " (" + u.group + ")"))
+        ui = Html.el("main")
+        ui.add(Html.h1("Unit converter"))
+        ui.add(Html.el("input").id("amount").attr("type", "number").attr("value", "1"))
+        ui.add(select)
+        ui.add(Html.el("ul").id("results"))
+        ui.add(Html.p("Works offline. Remembers your last conversion.").cls("hint"))
+        return Html.document("Unit converter", Html.stylesheet("style.css") + Html.script("app.js"), ui.render())
+
+class Main:
+    static def main():
+        us = App.units()
+        site = new Site("Unit Converter")
+        site.page("index.html", App.page(us))
+        site.file("units.json", App.data(us))
+        print("files:", site.size())
+        print(App.data(us))
+</textarea>
+<p>Note <code>str(u.toBase)</code>: Quill prints floats with 6 significant digits (lesson 63), so <code>0.028349523125</code> came out as <code>0.0283495</code>. For a converter that's a real precision loss. Fix it with a formatter that prints more digits, such as lesson 63's <code>Fmt.fixed</code>, before shipping.</p>
+<p>The browser side, in <code>static/app.js</code>, loads the data, converts on every keystroke and saves the last choice:</p>
+<textarea class="code" data-lang="text" data-file="static/app.js">
+document.addEventListener("DOMContentLoaded", async () => {
+  const units = await (await fetch("units.json")).json();
+  const amount = document.getElementById("amount");
+  const from = document.getElementById("from");
+  const results = document.getElementById("results");
+
+  // restore the last conversion
+  amount.value = localStorage.getItem("amount") ?? "1";
+  from.value = localStorage.getItem("from") ?? "metre";
+
+  function update() {
+    const src = units.find(u => u.name === from.value);
+    const base = Number(amount.value) * src.toBase;
+    results.replaceChildren(...units
+      .filter(u => u.group === src.group && u !== src)
+      .map(u => {
+        const li = document.createElement("li");
+        li.textContent = `${(base / u.toBase).toPrecision(6)} ${u.name}`;
+        return li;
+      }));
+    localStorage.setItem("amount", amount.value);
+    localStorage.setItem("from", from.value);
+  }
+  amount.addEventListener("input", update);
+  from.addEventListener("change", update);
+  update();
+});
+</textarea>
+<p>Notice <code>textContent</code>, not <code>innerHTML</code>: the browser-side version of lesson 71's escaping rule.</p>
+
+<h2>Getting it onto other people's computers</h2>
+<p>Building the app is half the job. Operating systems are (rightly) suspicious of downloaded programs:</p>
+<ul>
+<li><strong>macOS</strong>: the bundle is signed <em>ad hoc</em>, not with an Apple Developer ID, and not notarized. On another Mac, Gatekeeper will block a double-click the first time; the user right-clicks the app and chooses Open (or allows it in System Settings → Privacy &amp; Security). To remove that step, sign with a Developer ID certificate and notarize with Apple; both need a paid developer account.</li>
+<li><strong>Windows</strong>: unsigned <code>.exe</code> files trigger SmartScreen (“Windows protected your PC” → More info → Run anyway). Code-signing certificates fix it. The Quill docs note the Windows launcher hasn't been tested on Windows yet, so test it there before shipping.</li>
+<li><strong>Linux</strong>: users extract the <code>.tar.gz</code> and run the launcher; the <code>.desktop</code> file adds it to their application menu.</li>
+</ul>
+<p>Publish the zips as a GitHub release, bump <code>--version</code> each time, and keep <code>--id</code> fixed. Package managers (Homebrew casks, winget, Scoop) can then point at the release files.</p>
+
+<h2>Which kind of app?</h2>
+<table>
+<tr><th>Kind</th><th>Good for</th><th>Built with</th></tr>
+<tr><td>Terminal program</td><td>tools, scripts, games like lesson 65; fastest to write; native speed</td><td><code>quill build</code>, cross-compiled per platform (lesson 34)</td></tr>
+<tr><td>Web-view app</td><td>forms, documents, dashboards: anything that's mostly interface</td><td><code>quill web app</code></td></tr>
+<tr><td>Native GUI</td><td>deep OS integration, heavy graphics</td><td>a C GUI library through native bindings (lesson 33)</td></tr>
+</table>
+<p>A useful combination: do the heavy work in a compiled Quill command-line tool and the interface in a web view. Today, though, a <code>quill web app</code> page can't call Quill at run time; its logic runs in JavaScript, with Quill used at build time.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Loading fonts or libraries from the internet, so the “offline” app breaks on a plane.</li>
+<li>Changing the bundle id between versions: the OS treats it as a different app and stored data is lost.</li>
+<li>Shipping without trying the app on a clean machine, where signing warnings appear.</li>
+<li>Using <code>innerHTML</code> with data in your JavaScript.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add a temperature group to the converter. Why doesn't “multiply to a base unit” work for Celsius and Fahrenheit, and how would you change the data?</p>
+<details><summary>Show answer</summary><p>Temperature scales have different zero points, so conversion is <code>base = value × scale + offset</code>. Add an <code>offset</code> field (Celsius to kelvin: scale 1, offset 273.15; Fahrenheit: scale 5/9, offset 255.372…) and use <code>(base - offset) / scale</code> in the other direction.</p></details></li>
+<li><p>Fix the precision problem in <code>App.data</code> by writing the factors with up to 12 decimal places.</p></li>
+<li><p>Turn lesson 72's blog into an app with <code>quill web app</code> and a custom window size and icon.</p></li>
+<li><p>Write a checklist for releasing version 1.1 of an app on all three platforms.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What draws the window in a macOS bundle made by <code>quill web app</code>?</summary><p>The system's WebKit, hosted by a small native launcher.</p></details>
+<details><summary>Where does an app keep data between launches?</summary><p>In browser storage such as <code>localStorage</code>, from its JavaScript.</p></details>
+<details><summary>Why do other Macs warn about the app?</summary><p>It's signed ad hoc and not notarized with an Apple Developer ID.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>quill web app</code> wraps a static site in a native window for mac, Windows or Linux.</li>
+<li>Quill generates layout and data at build time; JavaScript handles interaction and storage.</li>
+<li>Design for offline use and one-screen interaction.</li>
+<li>Distribution means icons, stable ids, versions, and dealing with signing.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strings</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="04-strings">
+<main><article>
+<h1>Strings</h1>
+<p class="lede">Text is everywhere in programs: names, messages, file contents, web pages. In Quill text is a <code>str</code>. In this lesson you'll join strings, pick them apart, search inside them and transform them, using the string methods built into Quill.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Join strings with <code>+</code> and build messages from values.</li>
+<li>Find a string's length and read individual characters by position.</li>
+<li>Search with <code>contains</code>, <code>indexOf</code>, <code>startsWith</code> and <code>endsWith</code>.</li>
+<li>Cut out parts with <code>substring</code>, and split and join text.</li>
+<li>Transform text: upper/lower case, trimming, replacing, padding.</li>
+</ul><p class="time">About 45 minutes.</p></section>
+
+<h2>Joining strings</h2>
+<p><code>+</code> between two strings joins them end to end. Programmers call this <dfn>concatenation</dfn>.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        first = "Ada"
+        last = "Lovelace"
+        full = first + " " + last
+        print(full)
+        greeting = "Hello, " + first + "!"
+        print(greeting)
+        line = "-"
+        line += "-----"     # += works for strings too
+        print(line)
+</textarea>
+<p>To put a number into a string, convert it with <code>str()</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        level = 3
+        hp = 72.5
+        status = "Level " + str(level) + ", HP " + str(hp)
+        print(status)
+</textarea>
+<p>Strings in Quill are <dfn>immutable</dfn>: once made, a string never changes. Operations like <code>+</code> and every method in this lesson make a <em>new</em> string. <code>line += "-----"</code> builds a new, longer string and stores it in <code>line</code>.</p>
+
+<h2>Length and positions</h2>
+<p><code>s.length()</code> (or <code>len(s)</code>) tells you how many characters a string has. Each character has a position called its <dfn>index</dfn>, and <strong>indexes start at 0</strong>:</p>
+<table>
+<tr><th>Character</th><td><code>Q</code></td><td><code>u</code></td><td><code>i</code></td><td><code>l</code></td><td><code>l</code></td></tr>
+<tr><th>Index</th><td>0</td><td>1</td><td>2</td><td>3</td><td>4</td></tr>
+</table>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        word = "Quill"
+        print(word.length(), len(word))
+        print(word.charAt(0))                    # first character
+        print(word.charAt(word.length() - 1))    # last character
+</textarea>
+<p>The last character is at <code>length() - 1</code>, because counting starts at 0. This “starts at zero” rule is the same for lists and arrays later on, so it's worth getting comfortable with now.</p>
+<div class="quiz"><p>For <code>s = "hello"</code>, what is <code>s.charAt(1)</code>?</p>
+<button>h</button><button data-correct>e</button><button>l</button>
+<p class="why">Index 0 is <code>h</code>, so index 1 is <code>e</code>.</p></div>
+
+<h2>Searching</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        email = "robin@example.com"
+        print(email.contains("@"))          # true
+        print(email.indexOf("@"))           # 5: where it starts
+        print(email.indexOf("#"))           # -1: not found
+        print(email.startsWith("rob"), email.endsWith(".com"))
+        print("banana".count("an"))         # how many times
+</textarea>
+<p><code>indexOf</code> returns the index where the text first appears, or <code>-1</code> if it isn't there. All the searches are case-sensitive: <code>"Quill".contains("quill")</code> is <code>false</code>. To ignore case, convert both sides to lower case first.</p>
+
+<h2>Cutting strings apart</h2>
+<p><code>s.substring(start, end)</code> gives the characters from index <code>start</code> up to, but <strong>not including</strong>, index <code>end</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        s = "Hello, Quill"
+        print(s.substring(0, 5))       # "Hello": indexes 0,1,2,3,4
+        print(s.substring(7, 12))      # "Quill"
+
+        email = "robin@example.com"
+        at = email.indexOf("@")
+        print("user:", email.substring(0, at))
+        print("domain:", email.substring(at + 1, email.length()))
+</textarea>
+<p>Excluding the end makes the arithmetic neat: <code>substring(0, 5)</code> is 5 characters long, and <code>substring(a, b)</code> is always <code>b - a</code> characters.</p>
+
+<h3>Split and join</h3>
+<p><code>split</code> breaks a string into pieces wherever a separator appears, giving you a <dfn>list</dfn> of strings (lists get a whole lesson later). <code>join</code> does the reverse:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        csv = "apples,pears,plums"
+        fruit = csv.split(",")
+        print(fruit.size(), "items")
+        print(fruit[0], fruit[2])
+        print(" & ".join(fruit))
+        for word in "the quick brown fox".split(" "):
+            print(word.upper())
+</textarea>
+<p>Notice that <code>join</code> is called on the separator: <code>" &amp; ".join(fruit)</code> means “glue these pieces together with <code>&amp;</code> between them”.</p>
+
+<h2>Transforming strings</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print("Shout".upper(), "QUIET".lower(), "quill".capitalize())
+        print("[" + "   padded   ".trim() + "]")
+        print("I like cats".replace("cats", "dogs"))
+        print("ha".repeat(3), "stressed".reverse())
+        print("7".padLeft(3, "0"), "Name".padRight(8, ".") + "Ada")
+</textarea>
+<table>
+<tr><th>Method</th><th>Gives</th></tr>
+<tr><td><code>upper()</code>, <code>lower()</code>, <code>capitalize()</code></td><td>changed case (letters A–Z only)</td></tr>
+<tr><td><code>trim()</code></td><td>without spaces at the start and end</td></tr>
+<tr><td><code>replace(old, new)</code></td><td>every <code>old</code> replaced by <code>new</code></td></tr>
+<tr><td><code>repeat(n)</code>, <code>reverse()</code></td><td>repeated <code>n</code> times; backwards</td></tr>
+<tr><td><code>padLeft(width, ch)</code>, <code>padRight(width, ch)</code></td><td>padded with <code>ch</code> to at least <code>width</code> characters</td></tr>
+<tr><td><code>isEmpty()</code></td><td>whether it has no characters</td></tr>
+<tr><td><code>toInt()</code>, <code>toFloat()</code></td><td>the number written in the string</td></tr>
+</table>
+<p>Padding is handy for lining up columns:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print("Item".padRight(10, " ") + "Price".padLeft(7, " "))
+        print("Tea".padRight(10, " ") + "1.80".padLeft(7, " "))
+        print("Cake".padRight(10, " ") + "12.50".padLeft(7, " "))
+</textarea>
+
+<h2>Comparing strings</h2>
+<p><code>==</code> and <code>!=</code> compare the characters, so two strings with the same text are equal. <code>&lt;</code> and <code>&gt;</code> compare alphabetically, by character code, so capital letters come before lower case ones:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        a = "apple"
+        print(a == "apple", a != "Apple")
+        print("apple" < "banana", "Zebra" < "apple")
+        print("APPLE".lower() == a)
+</textarea>
+
+<div class="callout"><span class="label">Strings are bytes</span>
+<p>Quill stores strings as UTF-8 bytes, and <code>length()</code> counts bytes. For ordinary English text that's one byte per character. Accented letters and emoji take several bytes each, so <code>"é".length()</code> is 2. Keep to plain ASCII text while you're learning and the counts will match what you see.</p></div>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Off-by-one: the last character is at <code>length() - 1</code>, and <code>substring</code>'s end is excluded.</li>
+<li>Forgetting that methods return a new string. <code>name.upper()</code> on its own line does nothing useful; write <code>name = name.upper()</code>.</li>
+<li>Trying to loop directly over a string with <code>for c in s</code>. Instead, loop over the indexes (next lesson but one) and use <code>charAt</code>, or loop over <code>s.split("")</code>.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Given <code>name = "grace hopper"</code>, print <code>Grace Hopper</code>. (Hint: split into two words and capitalize each.)</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        name = "grace hopper"
+        parts = name.split(" ")
+        print(parts[0].capitalize() + " " + parts[1].capitalize())
+</textarea></details></li>
+<li><p>Given <code>path = "photos/2026/beach.jpg"</code>, print the file name (<code>beach.jpg</code>) and the extension (<code>jpg</code>). Hint: the file name is the last piece after splitting on <code>/</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        path = "photos/2026/beach.jpg"
+        parts = path.split("/")
+        file = parts[parts.size() - 1]
+        dot = file.indexOf(".")
+        print(file)
+        print(file.substring(dot + 1, file.length()))
+</textarea></details></li>
+<li><p>Print whether <code>"Racecar"</code> is a palindrome (reads the same backwards), ignoring case.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        word = "Racecar".lower()
+        print(word == word.reverse())
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does <code>"Quill".substring(1, 3)</code> give?</summary><p><code>"ui"</code>: the characters at indexes 1 and 2 (3 is excluded).</p></details>
+<details><summary>What does <code>indexOf</code> return when the text isn't found?</summary><p><code>-1</code>.</p></details>
+<details><summary>Why does <code>s.upper()</code> not change <code>s</code>?</summary><p>Strings are immutable. Methods return a new string; assign it if you want to keep it.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>+</code> joins strings; use <code>str(x)</code> to include numbers.</li>
+<li>Indexes start at 0; <code>charAt(i)</code> reads one character, <code>length()</code> counts them.</li>
+<li><code>contains</code>, <code>indexOf</code>, <code>startsWith</code>, <code>endsWith</code> and <code>count</code> search.</li>
+<li><code>substring(start, end)</code> excludes <code>end</code>; <code>split</code> and <code>join</code> convert between strings and lists.</li>
+<li>Strings never change: every method returns a new string.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

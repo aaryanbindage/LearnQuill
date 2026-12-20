@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modules with bring</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="18-modules">
+<main><article>
+<h1>Modules with bring</h1>
+<p class="lede">Real programs don't fit in one file. Quill lets you split a program into modules (separate <code>.ql</code> files) and pull them together with <code>bring</code>. On this page, the editors marked with a file name are real files: every program on the page can bring them, and you can edit them too.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Split code into several files and load them with <code>bring</code>.</li>
+<li>Organise modules into folders with dotted names.</li>
+<li>Avoid name clashes with <code>bring ... as</code>.</li>
+<li>Bring in the standard library.</li>
+</ul><p class="time">About 30 minutes.</p></section>
+
+<h2>Your first module</h2>
+<p>Here's a module file, <code>geometry.ql</code>. It's an ordinary Quill file containing classes, but no <code>Main</code>:</p>
+<textarea class="code" data-lang="quill" data-module="geometry.ql">
+# geometry.ql: shapes and measurements
+class Point:
+    x: float
+    y: float
+    def init(self, x: float, y: float):
+        self.x = x
+        self.y = y
+    def toString(self) -> str:
+        return "(" + str(self.x) + ", " + str(self.y) + ")"
+
+class Geometry:
+    static def distance(a: Point, b: Point) -> float:
+        dx = a.x - b.x
+        dy = a.y - b.y
+        return Geometry.sqrt(dx * dx + dy * dy)
+
+    static def sqrt(v: float) -> float:
+        if v == 0.0:
+            return 0.0
+        g = v
+        for i in range(30):
+            g = (g + v / g) / 2
+        return g
+</textarea>
+<p>And here's a program that uses it. <code>bring geometry</code> at the top loads <code>geometry.ql</code> from the same folder, and its classes become available by their plain names:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring geometry
+
+class Main:
+    static def main():
+        a = new Point(0, 0)
+        b = new Point(3, 4)
+        print("from", a, "to", b, "is", Geometry.distance(a, b))
+</textarea>
+<div class="try"><span class="label">Try it</span><ol>
+<li>Add a method <code>midpoint(a: Point, b: Point) -&gt; Point</code> to <code>Geometry</code> in the module editor above, then call it from the program. Running the program uses your edited module.</li>
+<li>Remove the <code>bring geometry</code> line and run. What does the compiler say?</li>
+</ol></div>
+
+<h2>Rules for bring</h2>
+<ul>
+<li><code>bring</code> lines go at the top of a file, before any classes.</li>
+<li>A dotted name is a path: <code>bring util.text</code> loads <code>util/text.ql</code>.</li>
+<li>Every file that uses a module's classes should bring it itself. A module is still loaded only once, however many files bring it, and modules may even bring each other.</li>
+<li>Without <code>as</code>, all the classes share one namespace, so two modules defining the same class name is an error that names both files.</li>
+</ul>
+<p>Here's a module in a folder: <code>util/text.ql</code>.</p>
+<textarea class="code" data-lang="quill" data-module="util/text.ql">
+# util/text.ql: string helpers
+class TextUtil:
+    static def titleCase(s: str) -> str:
+        words = new List[str]()
+        for w in s.split(" "):
+            words.add(w.capitalize())
+        return " ".join(words)
+
+    static def banner(s: str) -> str:
+        line = "=".repeat(s.length() + 4)
+        return line + "\n  " + s + "\n" + line
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring util.text
+bring geometry
+
+class Main:
+    static def main():
+        print(TextUtil.banner(TextUtil.titleCase("the quill gazette")))
+        print("distance:", Geometry.distance(new Point(1, 1), new Point(4, 5)))
+</textarea>
+
+<h2>Giving a module its own name: bring … as</h2>
+<p>Suppose two modules both define a class called <code>Point</code>: one for flat maps and one for 3D space. Bringing both would clash. With <code>as</code>, a module's classes are reached through a prefix instead:</p>
+<textarea class="code" data-lang="quill" data-module="space.ql">
+# space.ql: points in 3D
+class Point:
+    x: float
+    y: float
+    z: float
+    def init(self, x: float, y: float, z: float):
+        self.x = x
+        self.y = y
+        self.z = z
+    def describe(self) -> str:
+        return "3D point at height " + str(self.z)
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring geometry
+bring space as s3
+
+class Main:
+    static def main():
+        flat = new Point(1, 2)              # geometry's Point
+        high = new s3.Point(1, 2, 300)      # space's Point
+        print(flat)
+        print(high.describe())
+        ps: List[s3.Point] = [high]
+        print(ps.size(), ps[0] instanceof s3.Point)
+</textarea>
+<p>With <code>bring space as s3</code>, every class from <code>space.ql</code> is called <code>s3.Something</code> outside it: in types, <code>new</code>, static calls, <code>instanceof</code>, <code>catch</code> and generic arguments. Inside <code>space.ql</code> itself nothing changes.</p>
+
+<h2>The standard library</h2>
+<p>Quill comes with modules of its own in a folder called <code>std</code>. You bring them the same way:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.math
+
+class Main:
+    static def main():
+        print(Math.sqrt(2.0), Math.pi(), Math.gcd(84, 36))
+</textarea>
+<p>The next lesson is a tour of what's in there. <code>List</code>, <code>Map</code>, <code>Set</code>, <code>Array</code>, <code>Error</code>, <code>Thread</code> and <code>Mutex</code> are built in and never need a <code>bring</code>.</p>
+
+<h2>Projects and packages</h2>
+<p>On your own computer, a folder with a <code>quill.pkg</code> manifest is a <dfn>package</dfn>. It can declare dependencies on other packages, which the <code>quill</code> tool downloads for you, and <code>bring</code> then reaches them by name. That needs a real file system and network, so it's covered later, in Lesson 28.</p>
+
+<div class="quiz"><p>Which file does <code>bring games.cards</code> load?</p>
+<button>games.cards.ql</button><button data-correct>games/cards.ql</button><button>cards/games.ql</button>
+<p class="why">Dots become folder separators: <code>games/cards.ql</code>, relative to the program's source folder.</p></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Using the <code>util/text.ql</code> module above, print the title-cased version of every word list in <code>["hello world", "learn quill today"]</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring util.text
+
+class Main:
+    static def main():
+        for s in ["hello world", "learn quill today"]:
+            print(TextUtil.titleCase(s))
+</textarea></details></li>
+<li><p>Bring <code>geometry</code> under the alias <code>geo</code> and compute the distance between (0, 0) and (6, 8).</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring geometry as geo
+
+class Main:
+    static def main():
+        print(geo.Geometry.distance(new geo.Point(0, 0), new geo.Point(6, 8)))
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Where do <code>bring</code> lines go?</summary><p>At the top of the file, before any classes.</p></details>
+<details><summary>How do you use two modules that both define <code>Point</code>?</summary><p>Bring at least one of them with <code>as</code> and refer to its class as <code>alias.Point</code>.</p></details>
+<details><summary>Do <code>List</code> and <code>Map</code> need a <code>bring</code>?</summary><p>No. They're built in. Standard library modules like <code>std.math</code> do.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>bring name</code> loads <code>name.ql</code>; <code>bring a.b</code> loads <code>a/b.ql</code>.</li>
+<li>Brought classes are used by plain name, unless brought <code>as alias</code>, in which case they're <code>alias.Class</code>.</li>
+<li>The standard library lives under <code>std.</code>; collections, <code>Error</code> and threads are built in.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

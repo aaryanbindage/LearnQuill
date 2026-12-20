@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Building and publishing a website</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="72-web-sites">
+<main><article>
+<h1>Building and publishing a website</h1>
+<p class="lede">One page is a start; a site is many pages sharing a layout, generated from data, with styles and a little JavaScript, put online for anyone to visit. <code>quill web</code> handles the workflow: create a project, preview it with live reload, build plain HTML and publish it to a free static host.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Create a site project and understand its files.</li>
+<li>Share one layout across pages.</li>
+<li>Generate many pages (a blog) from data.</li>
+<li>Add CSS for looks and JavaScript for interactivity.</li>
+<li>Build and deploy a static site, and know what “static” means.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>A new site project</h2>
+<textarea class="code" data-lang="sh">
+quill web new mysite
+#   created mysite
+#     cd mysite
+#     quill web serve     # preview at http://localhost:8000
+#     quill web app       # bundle as a desktop app
+</textarea>
+<textarea class="code" data-lang="text">
+mysite/
+  quill.pkg          # package mysite, version 0.1.0, source src, start site
+  src/
+    site.ql          # builds the pages: the program that IS your site
+    layout.ql        # the frame every page shares
+  static/
+    style.css        # how it looks
+    app.js           # browser-side interactivity
+  .gitignore
+</textarea>
+<p>The key idea: <strong>your site is a Quill program</strong>. When you build, Quill runs <code>site.ql</code>, which creates pages and hands them over with <code>site.publish()</code>; everything in <code>static/</code> is copied alongside. The result is plain HTML files that any web server can send.</p>
+
+<h2>The generated files</h2>
+<textarea class="code" data-lang="quill" data-file="src/layout.ql">
+bring std.web
+
+class Layout:
+    # the frame every page shares: head, navigation and footer
+    static def page(title: str, content: Element) -> str:
+        nav = Html.el("nav")
+        nav.add(Html.a("index.html", "Home"))
+        nav.add(Html.a("about.html", "About"))
+        main = Html.el("main").add(content)
+        footer = Html.el("footer").text("Made with Quill")
+        head = Html.stylesheet("style.css") + Html.script("app.js")
+        return Html.document(title + " - Mysite", head, nav.render() + main.render() + footer.render())
+</textarea>
+<textarea class="code" data-lang="quill" data-file="src/site.ql">
+bring std.web
+bring layout
+
+class Main:
+    static def main():
+        site = new Site("Mysite")
+
+        features = ["Pages are Quill code", "Text is escaped for you", "One command makes a desktop app"]
+        home = Html.div().cls("hero")
+        home.add(Html.h1("Mysite"))
+        home.add(Html.p("A website written in Quill."))
+        home.add(Html.ul(features))
+        home.add(Html.button("Clicked 0 times").id("counter"))
+        site.page("index.html", Layout.page("Home", home))
+
+        about = Html.div()
+        about.add(Html.h1("About"))
+        about.add(Html.p("Edit src/site.ql and save: quill web serve rebuilds and reloads the page."))
+        about.add(Html.p("Put CSS, JavaScript and images in static/."))
+        site.page("about.html", Layout.page("About", about))
+
+        site.publish()
+</textarea>
+<p>The layout is a function from content to a whole page, so every page gets the same navigation and footer, and changing the footer once changes it everywhere. The button with <code>id("counter")</code> is brought to life by <code>static/app.js</code>:</p>
+<textarea class="code" data-lang="text" data-file="static/app.js">
+// Plain JavaScript for the browser. Quill builds the pages; this runs in them.
+document.addEventListener("DOMContentLoaded", () => {
+  const button = document.getElementById("counter");
+  if (!button) return;
+  let clicks = 0;
+  button.addEventListener("click", () => {
+    clicks += 1;
+    button.textContent = `Clicked ${clicks} time${clicks === 1 ? "" : "s"}`;
+  });
+});
+</textarea>
+
+<h2>Preview, build, publish</h2>
+<textarea class="code" data-lang="sh">
+quill web serve        # http://localhost:8000 — rebuilds and reloads the browser on every save
+quill web build        # built Mysite: 2 page(s) into dist
+ls dist
+# about.html  app.js  index.html  style.css
+</textarea>
+<p>Keep <code>quill web serve</code> running while you work: save <code>site.ql</code> and the browser refreshes by itself. <code>dist/</code> is the finished site.</p>
+
+<h2>Static sites</h2>
+<p>Quill runs once, when you <em>build</em>, not each time someone visits. The output is <dfn>static</dfn>: fixed files. That has big advantages: free hosting, nothing to hack on the server, and pages load instantly from a CDN. The limits: a static site can't store a visitor's data or show different content per visitor without help from JavaScript and outside services. Blogs, documentation, portfolios and course sites like this one are perfect fits.</p>
+
+<div class="quiz"><p>When does the Quill code in <code>site.ql</code> run?</p>
+<button>Every time someone opens a page</button><button data-correct>When you run <code>quill web build</code> (or serve), producing plain HTML files</button><button>In the visitor's browser</button>
+<p class="why">Sites are generated ahead of time. The browser only ever sees HTML, CSS and your JavaScript.</p></div>
+
+<h2>Many pages from data: a blog</h2>
+<p>Here's the real power of a generated site. Posts are data; one loop makes a page per post, plus an index page listing them all, plus a JSON feed with <code>site.file</code>. Add a post to the list and three files update. <code>publish()</code> normally hands its pages to <code>quill web build</code>; here we print a summary of the site instead, so you can see what would be built.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.web
+
+class Post:
+    slug: str
+    title: str
+    date: str
+    body: List[str]
+    tags: List[str]
+    def init(self, slug: str, title: str, date: str, body: List[str], tags: List[str]):
+        self.slug = slug
+        self.title = title
+        self.date = date
+        self.body = body
+        self.tags = tags
+
+class Blog:
+    static def layout(title: str, content: Element) -> str:
+        nav = Html.el("nav").add(Html.a("index.html", "All posts"))
+        main = Html.el("main").add(content)
+        return Html.document(title + " - Quill notes", Html.stylesheet("style.css"), nav.render() + main.render())
+
+    static def postPage(p: Post) -> str:
+        article = Html.el("article")
+        article.add(Html.h1(p.title))
+        article.add(Html.p(p.date).cls("date"))
+        for para in p.body:
+            article.add(Html.p(para))
+        tags = Html.p("").cls("tags")
+        for t in p.tags:
+            tags.add(Html.span("#" + t).cls("tag"))
+        article.add(tags)
+        return Blog.layout(p.title, article)
+
+    static def indexPage(posts: List[Post]) -> str:
+        list = Html.el("ul").cls("posts")
+        for p in posts:
+            li = Html.el("li")
+            li.add(Html.a("posts/" + p.slug + ".html", p.title))
+            li.add(Html.span(" " + p.date).cls("date"))
+            list.add(li)
+        content = Html.div().add(Html.h1("Quill notes")).add(list)
+        return Blog.layout("Home", content)
+
+    static def feed(posts: List[Post]) -> str:
+        items = new List[str]()
+        for p in posts:
+            items.add("  {\"title\": \"" + p.title + "\", \"url\": \"posts/" + p.slug + ".html\", \"date\": \"" + p.date + "\"}")
+        return "[\n" + ",\n".join(items) + "\n]\n"
+
+class Main:
+    static def main():
+        posts = [new Post("hello", "Hello, world", "2026-11-02", ["My first post.", "Written in Quill, of course."], ["meta"]),
+                 new Post("weak-refs", "Weak references in practice", "2026-11-20", ["Cycles leak under reference counting.", "Here's how weak fields fix parent pointers."], ["memory", "quill"]),
+                 new Post("pip", "I built a language", "2026-12-05", ["Pip has closures and a bytecode VM.", "It runs fib(20) in the browser."], ["languages"])]
+        site = new Site("Quill notes")
+        site.page("index.html", Blog.indexPage(posts))
+        for p in posts:
+            site.page("posts/" + p.slug + ".html", Blog.postPage(p))
+        site.file("feed.json", Blog.feed(posts))
+        print("site has", site.size(), "files")
+        print()
+        print("--- index.html ---")
+        print(Blog.indexPage(posts))
+        print("--- feed.json ---")
+        print(Blog.feed(posts))
+</textarea>
+<div class="callout warn"><span class="label">One unescaped spot</span><p>The JSON feed is built by string concatenation. If a title contained a <code>"</code>, the JSON would break. Escaping applies to every output format, not just HTML. Exercise 2 fixes it.</p></div>
+<p>Pages in folders (<code>posts/hello.html</code>) need correct relative links. A post's “All posts” link points to <code>index.html</code>, which from inside <code>posts/</code> means <code>posts/index.html</code>, which doesn't exist. Two fixes: write <code>../index.html</code> for pages one level down, or use absolute paths from the site root (<code>/index.html</code>) when the site is served from a domain's root. Exercise 1 asks you to fix it.</p>
+
+<h2>Styling with CSS</h2>
+<p>HTML says what things <em>are</em>; CSS says how they <em>look</em>. Rules select elements (by tag, <code>.class</code> or <code>#id</code>) and set properties. The generated <code>style.css</code> starts like this:</p>
+<textarea class="code" data-lang="text" data-file="static/style.css">
+*, *::before, *::after { box-sizing: border-box; }
+:root { color-scheme: light dark; --accent: #3574f0; }
+body {
+  margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+  display: flex; flex-direction: column; min-height: 100vh;
+}
+nav { display: flex; gap: 20px; padding: 14px 28px; border-bottom: 1px solid #8884; }
+nav a { color: inherit; text-decoration: none; font-weight: 600; }
+nav a:hover { color: var(--accent); }
+main { flex: 1; width: min(760px, 100% - 48px); margin: 40px auto; }
+.hero h1 { font-size: 44px; margin: 0 0 8px; }
+</textarea>
+<p>Classes you add in Quill (<code>cls("hero")</code>, <code>cls("date")</code>) are the hooks your CSS uses. <code>color-scheme: light dark</code> gives automatic dark mode. A deep dive into CSS and JavaScript is the subject of a whole other course; you only need the basics here.</p>
+
+<h2>Publishing on GitHub Pages</h2>
+<p>Any static host works: upload <code>dist/</code>. GitHub Pages is free and fits a git workflow. One approach: build into a <code>docs/</code> folder that Pages serves.</p>
+<textarea class="code" data-lang="sh">
+quill web build
+rm -rf docs && cp -r dist docs          # GitHub Pages can serve the docs/ folder
+git add docs src static quill.pkg
+git commit -m "Publish site"
+git push
+# then on GitHub: Settings → Pages → Branch: main, folder: /docs
+# the site appears at https://<you>.github.io/<repo>/
+</textarea>
+<p>Because the site lives at <code>/&lt;repo&gt;/</code>, not at the domain root, relative links (<code>about.html</code>, <code>../index.html</code>) are safer than absolute ones (<code>/about.html</code>). For automatic publishing on every push, a CI workflow (GitHub Actions) can run <code>quill web build</code> and deploy <code>dist/</code>.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Broken relative links from pages in subfolders.</li>
+<li>Editing files in <code>dist/</code>: they're overwritten on the next build. Edit <code>src/</code> and <code>static/</code>.</li>
+<li>Expecting server-side behaviour (forms that save, logins) from a static site.</li>
+<li>Generating JSON or XML by concatenation without escaping.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Give <code>Blog.layout</code> a <code>root</code> parameter (<code>""</code> for top-level pages, <code>"../"</code> for posts) and use it in the navigation link and stylesheet path.</p></li>
+<li><p>Write <code>Json.str(s)</code> that escapes <code>\</code> and <code>"</code> for JSON, and use it in the feed. Test with a title containing quotes.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Json:
+    static def str(s: str) -> str:
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+class Main:
+    static def main():
+        print("{\"title\": " + Json.str("The \"best\" post") + "}")
+</textarea></details></li>
+<li><p>Add tag pages: one page per tag (<code>tags/memory.html</code>) listing the posts with that tag, and make each tag in a post link to its page.</p></li>
+<li><p>Add “previous” and “next” links at the bottom of each post.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What's in <code>dist/</code> after a build?</summary><p>The generated pages plus everything copied from <code>static/</code>: a complete static site.</p></details>
+<details><summary>Why share a layout function?</summary><p>So every page has the same frame, and changing it once updates the whole site.</p></details>
+<details><summary>What can't a static site do on its own?</summary><p>Store visitors' data or produce per-visitor pages on the server.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>quill web new / serve / build</code>: create, preview with live reload, produce <code>dist/</code>.</li>
+<li>The site is a program: layouts are functions, pages come from data.</li>
+<li>CSS styles via the classes you set; JavaScript in <code>static/</code> adds interactivity.</li>
+<li>Deploy the static output to GitHub Pages or any host.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

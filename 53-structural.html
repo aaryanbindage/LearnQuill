@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Structural patterns: adapter, decorator, composite</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="53-structural">
+<main><article>
+<h1>Structural patterns: adapter, decorator, composite</h1>
+<p class="lede">Structural patterns are about fitting objects together: making an incompatible class fit an interface you need, adding behaviour by wrapping instead of subclassing, and treating a group of things exactly like a single thing. All three rely on one idea: objects that hold other objects behind an interface.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Wrap a class with the wrong interface in an adapter.</li>
+<li>Stack behaviours with decorators instead of a subclass explosion.</li>
+<li>Build trees of objects with the composite pattern.</li>
+<li>Simplify a messy subsystem behind a facade, and add a caching proxy.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>Composition over inheritance</h2>
+<p>Inheritance says “is a”; composition says “has a”. A class that holds another object in a field and forwards work to it is more flexible than a subclass: the held object can be swapped at run time, and you can combine pieces freely. All three patterns here are composition.</p>
+
+<h2>Adapter</h2>
+<p>Your app logs through a <code>Logger</code> interface, but you want to use an old class with completely different method names. Don't change either; write a small adapter that implements your interface by calling the old class:</p>
+<textarea class="code" data-lang="quill" data-run>
+interface Logger:
+    def info(self, msg: str)
+    def error(self, msg: str)
+
+class LegacyReporter:                      # can't change this one
+    def report(self, level: int, text: str):
+        print("[legacy level " + str(level) + "] " + text)
+
+class LegacyAdapter < Logger:
+    old: LegacyReporter
+    def init(self, old: LegacyReporter):
+        self.old = old
+    def info(self, msg: str):
+        self.old.report(1, msg)
+    def error(self, msg: str):
+        self.old.report(3, msg)
+
+class App:
+    log: Logger
+    def init(self, log: Logger):
+        self.log = log
+    def run(self):
+        self.log.info("starting")
+        self.log.error("disk almost full")
+
+class Main:
+    static def main():
+        new App(new LegacyAdapter(new LegacyReporter())).run()
+</textarea>
+<p>Adapters are everywhere: the friendly layer that <code>quill wrap</code> generates around a C library (lesson 33) is an adapter.</p>
+
+<h2>Decorator</h2>
+<p>Suppose a message sender needs optional extras: timestamps, upper-casing, encryption, retries. Subclasses for every combination (<code>TimestampedUppercaseSender</code>…) explode. A <dfn>decorator</dfn> implements the same interface as what it wraps, adds its bit, and passes the call on. Decorators stack in any order:</p>
+<textarea class="code" data-lang="quill" data-run>
+interface Sender:
+    def send(self, msg: str)
+
+class ConsoleSender < Sender:
+    def send(self, msg: str):
+        print("sent: " + msg)
+
+abstract class SenderDecorator < Sender:
+    inner: Sender
+    def init(self, inner: Sender):
+        self.inner = inner
+
+class Stamped < SenderDecorator:
+    clock: int
+    def send(self, msg: str):
+        self.clock += 1
+        self.inner.send("[t" + str(self.clock) + "] " + msg)
+
+class Loud < SenderDecorator:
+    def send(self, msg: str):
+        self.inner.send(msg.upper())
+
+class Censored < SenderDecorator:
+    def send(self, msg: str):
+        self.inner.send(msg.replace("darn", "****"))
+
+class Main:
+    static def main():
+        plain: Sender = new ConsoleSender()
+        plain.send("hello")
+        fancy: Sender = new Stamped(new Loud(new Censored(new ConsoleSender())))
+        fancy.send("darn, the build broke")
+        fancy.send("fixed it")
+</textarea>
+<p>Read the stack outside-in: <code>Stamped</code> adds a time, passes to <code>Loud</code>, which upper-cases, passes to <code>Censored</code>, which censors, passes to the real sender. Notice that <code>Censored</code> runs after <code>Loud</code>, so it looks for “darn” in a string that's already upper-case… and finds nothing. Order matters. Swap them and see.</p>
+
+<div class="quiz"><p>What must a decorator have in common with the object it wraps?</p>
+<button>The same class</button><button data-correct>The same interface</button><button>Nothing</button>
+<p class="why">So it can stand in wherever the original is used, and so decorators can wrap each other.</p></div>
+
+<h2>Composite</h2>
+<p>A folder contains files and other folders. A drawing contains shapes and groups of shapes. With a <dfn>composite</dfn>, a group implements the same interface as a single item, so code can treat “one thing” and “many things” identically, and the structure can nest as deep as you like:</p>
+<textarea class="code" data-lang="quill" data-run>
+interface Node:
+    def size(self) -> int
+    def show(self, indent: str)
+
+class FileNode < Node:
+    name: str
+    bytes: int
+    def init(self, name: str, bytes: int):
+        self.name = name
+        self.bytes = bytes
+    def size(self) -> int:
+        return self.bytes
+    def show(self, indent: str):
+        print(indent + self.name + " (" + str(self.bytes) + ")")
+
+class Folder < Node:
+    name: str
+    items: List[Node]
+    def init(self, name: str):
+        self.name = name
+        self.items = new List[Node]()
+    def add(self, n: Node) -> Folder:
+        self.items.add(n)
+        return self
+    def size(self) -> int:
+        total = 0
+        for n in self.items:
+            total += n.size()            # works for files and folders alike
+        return total
+    def show(self, indent: str):
+        print(indent + self.name + "/ (" + str(self.size()) + ")")
+        for n in self.items:
+            n.show(indent + "  ")
+
+class Main:
+    static def main():
+        src = new Folder("src").add(new FileNode("main.ql", 1200)).add(new FileNode("util.ql", 800))
+        assets = new Folder("assets").add(new FileNode("logo.svg", 3000)).add(new Folder("fonts").add(new FileNode("mono.ttf", 52000)))
+        root = new Folder("project").add(src).add(assets).add(new FileNode("quill.pkg", 90))
+        root.show("")
+</textarea>
+<p>Recursion does all the work: a folder's size is the sum of its children's sizes, whatever they are. User interfaces (windows containing panels containing buttons), syntax trees (lesson 67) and scene graphs in games are all composites.</p>
+
+<h2>Facade</h2>
+<p>A <dfn>facade</dfn> is a simple front for a complicated subsystem. Callers use one easy method; the facade coordinates the parts.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Inventory:
+    def reserve(self, item: str) -> bool:
+        print("  inventory: reserved", item)
+        return true
+class Payments:
+    def charge(self, cents: int) -> bool:
+        print("  payments: charged", cents)
+        return true
+class Shipping:
+    def schedule(self, item: str) -> str:
+        print("  shipping: scheduled", item)
+        return "TRACK-1234"
+
+class Shop:
+    inv: Inventory
+    pay: Payments
+    ship: Shipping
+    def init(self):
+        self.inv = new Inventory()
+        self.pay = new Payments()
+        self.ship = new Shipping()
+    def buy(self, item: str, cents: int) -> str:
+        if not self.inv.reserve(item):
+            throw new Error("out of stock")
+        if not self.pay.charge(cents):
+            throw new Error("payment declined")
+        return self.ship.schedule(item)
+
+class Main:
+    static def main():
+        code = new Shop().buy("quill t-shirt", 1999)
+        print("tracking:", code)
+</textarea>
+
+<h2>Proxy: caching</h2>
+<p>A <dfn>proxy</dfn> has the same interface as the real object but controls access to it: caching, lazy loading, permission checks. Here a caching proxy avoids repeating a slow lookup:</p>
+<textarea class="code" data-lang="quill" data-run>
+interface WeatherService:
+    def forecast(self, city: str) -> str
+
+class SlowWeather < WeatherService:
+    calls: int
+    def forecast(self, city: str) -> str:
+        self.calls += 1                    # imagine a slow network request
+        return city + ": sunny, " + str(15 + city.length()) + "C"
+
+class CachedWeather < WeatherService:
+    real: WeatherService
+    cache: Map[str, str]
+    def init(self, real: WeatherService):
+        self.real = real
+        self.cache = new Map[str, str]()
+    def forecast(self, city: str) -> str:
+        if not self.cache.has(city):
+            self.cache[city] = self.real.forecast(city)
+        return self.cache[city]
+
+class Main:
+    static def main():
+        slow = new SlowWeather()
+        w: WeatherService = new CachedWeather(slow)
+        for c in ["Oslo", "Cairo", "Oslo", "Oslo", "Cairo", "Nairobi"]:
+            print(w.forecast(c))
+        print("real requests made:", slow.calls)
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Decorators in the wrong order, as the censoring example shows.</li>
+<li>A composite whose group class has methods the leaf doesn't: callers start checking types with <code>instanceof</code>, defeating the point.</li>
+<li>Caches that never expire or grow forever. Real caches need a size limit or a time limit.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Fix the decorator order so “darn” is censored, and add a <code>Repeat</code> decorator that sends every message twice.</p></li>
+<li><p>Add <code>count()</code> to the composite (number of files, not folders) and <code>find(name)</code> that prints the path to a file.</p>
+<details><summary>Show answer (count)</summary>
+<textarea class="code" data-lang="quill">
+# in the Node interface:   def count(self) -> int
+# in FileNode:             def count(self) -> int:  return 1
+# in Folder:
+    def count(self) -> int:
+        total = 0
+        for n in self.items:
+            total += n.count()
+        return total
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What problem does an adapter solve?</summary><p>Using a class whose interface doesn't match the one your code expects, without changing either.</p></details>
+<details><summary>Why can composites nest to any depth?</summary><p>A group is itself a Node, so a group can contain groups; methods recurse.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Adapter: translate one interface into another.</li>
+<li>Decorator: wrap to add behaviour; stack in any order (carefully).</li>
+<li>Composite: groups and items share an interface; recursion handles the tree.</li>
+<li>Facade simplifies; proxy controls access (e.g. caching).</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

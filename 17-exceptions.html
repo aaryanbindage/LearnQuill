@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exceptions and finally</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="17-exceptions">
+<main><article>
+<h1>Exceptions and finally</h1>
+<p class="lede">Things go wrong: a file is missing, a user types “twelve” where a number should be, a list is empty. Exceptions let the code that notices a problem report it, and the code that knows what to do about it handle it, even when they're far apart.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Throw an exception with <code>throw</code>.</li>
+<li>Catch exceptions with <code>try</code> / <code>catch</code>, by type.</li>
+<li>Write your own exception classes.</li>
+<li>Handle runtime errors (bad index, missing key, null) the same way.</li>
+<li>Guarantee clean-up with <code>finally</code>.</li>
+</ul><p class="time">About 45 minutes.</p></section>
+
+<h2>Throwing</h2>
+<p>When a method can't do its job, it can <dfn>throw</dfn> an exception. That stops the method immediately and travels back up through the callers until something catches it. If nothing does, the program ends with an error:</p>
+<textarea class="code" data-lang="quill" data-run data-expect="crash">
+class Account:
+    balance: int
+    def withdraw(self, amount: int):
+        if amount > self.balance:
+            throw new Error("not enough money: balance is " + str(self.balance))
+        self.balance -= amount
+
+class Main:
+    static def main():
+        a = new Account()
+        a.balance = 50
+        a.withdraw(20)
+        print("first withdrawal ok")
+        a.withdraw(100)
+        print("never printed")
+</textarea>
+<p><code>Error</code> is a built-in class with a <code>message</code> field. Throwing is better than printing a warning and carrying on with a wrong value, and better than returning a special code that callers might forget to check.</p>
+
+<h2>Catching</h2>
+<p>Put code that might throw in a <code>try</code> block. If an exception happens, the matching <code>catch</code> block runs, and then the program continues after the whole <code>try</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Account:
+    balance: int
+    def withdraw(self, amount: int):
+        if amount > self.balance:
+            throw new Error("not enough money")
+        self.balance -= amount
+
+class Main:
+    static def main():
+        a = new Account()
+        a.balance = 50
+        for amount in [20, 100, 10]:
+            try:
+                a.withdraw(amount)
+                print("withdrew", amount, "- balance", a.balance)
+            catch Error as e:
+                print("could not withdraw", amount, "-", e.message)
+        print("done")
+</textarea>
+<p><code>catch Error as e</code> catches errors of class <code>Error</code> (or a subclass) and names the caught object <code>e</code>. When the exception is thrown, the rest of the <code>try</code> block is skipped: the “withdrew 100” line never runs.</p>
+
+<h2>Your own exceptions</h2>
+<p>Subclass <code>Error</code> to make specific kinds of exception. Then callers can catch exactly the ones they can handle. <code>catch</code> clauses are tried in order, and the first that matches wins:</p>
+<textarea class="code" data-lang="quill" data-run>
+class NotFound < Error:
+    def init(self, what: str):
+        super.init(what + " not found")
+
+class OutOfStock < Error:
+    item: str
+    def init(self, item: str):
+        super.init(item + " is out of stock")
+        self.item = item
+
+class Shop:
+    stock: Map[str, int]
+    def init(self):
+        self.stock = {"tea" -> 3, "cake" -> 0}
+    def buy(self, item: str):
+        if not self.stock.has(item):
+            throw new NotFound(item)
+        if self.stock[item] == 0:
+            throw new OutOfStock(item)
+        self.stock[item] = self.stock[item] - 1
+
+class Main:
+    static def main():
+        shop = new Shop()
+        for item in ["tea", "cake", "pie"]:
+            try:
+                shop.buy(item)
+                print("bought", item)
+            catch OutOfStock as e:
+                print("sorry,", e.item, "is sold out; try again tomorrow")
+            catch NotFound as e:
+                print("we don't sell that:", e.message)
+</textarea>
+<p>A subclass can carry extra fields (like <code>item</code>) to give handlers more detail. Put specific <code>catch</code> clauses before general ones: a <code>catch Error</code> first would catch everything, and the clauses after it would never run.</p>
+<p>A bare <code>catch:</code> with no type catches anything at all. Any object can be thrown, not just errors, though subclassing <code>Error</code> is the convention.</p>
+
+<h2>Runtime errors are exceptions too</h2>
+<p>The errors you've seen stop programs (an index out of range, a missing map key, using <code>null</code>, a bad cast) are thrown as <code>Error</code>s. So you can catch them:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        xs = [1, 2, 3]
+        try:
+            print(xs[10])
+        catch Error as e:
+            print("caught:", e.message)
+
+        try:
+            n = "twelve".toInt()
+            print(n)
+        catch Error as e:
+            print("caught:", e.message)
+
+        ages = {"ann" -> 31}
+        try:
+            print(ages["bob"])
+        catch Error as e:
+            print("caught:", e.message)
+</textarea>
+<div class="callout tip"><span class="label">Don't catch what you can check</span>
+<p>Catching an index error is possible, but checking the index first is clearer and faster. Use exceptions for situations you can't easily check in advance (bad input, failures deep inside other code), not as a replacement for <code>if</code>.</p></div>
+
+<h2>How exceptions travel</h2>
+<p>An exception passes up through as many method calls as it needs to. Each method it leaves is abandoned at that point, and Quill cleans up its local variables on the way, so nothing leaks:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def parseAge(s: str) -> int:
+        n = s.toInt()          # throws for text that isn't a number
+        if n < 0 or n > 150:
+            throw new Error("unbelievable age " + str(n))
+        return n
+
+    static def averageAge(rows: List[str]) -> float:
+        total = 0
+        for r in rows:
+            total += Main.parseAge(r)
+        return float(total) / rows.size()
+
+    static def main():
+        for data in [["31", "27", "45"], ["31", "abc"], ["31", "200"]]:
+            try:
+                avg = Main.averageAge(data)
+                print("average:", avg)
+            catch Error as e:
+                print("bad data:", e.message)
+</textarea>
+<p><code>parseAge</code> notices the problem, <code>averageAge</code> doesn't need to know about it at all, and <code>main</code> decides what to do. That separation is the whole point of exceptions.</p>
+<p>You can also throw from inside a <code>catch</code> block, to pass on a problem with more context. And if a <code>catch</code> doesn't match, the exception keeps travelling up to the next enclosing <code>try</code>.</p>
+
+<h2>finally: clean-up that always runs</h2>
+<p>A <code>finally</code> block runs however the <code>try</code> ends: normally, after a catch, when an exception passes through uncaught, or when <code>return</code>, <code>break</code> or <code>continue</code> leaves the block:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Door:
+    def open(self):
+        print("  door opened")
+    def close(self):
+        print("  door closed")
+
+class Main:
+    static def visit(d: Door, ok: bool) -> str:
+        d.open()
+        try:
+            if not ok:
+                throw new Error("alarm!")
+            return "visited"
+        finally:
+            d.close()          # runs on return AND on throw
+
+    static def main():
+        d = new Door()
+        print(Main.visit(d, true))
+        try:
+            print(Main.visit(d, false))
+        catch Error as e:
+            print("caught", e.message)
+</textarea>
+<p>Use <code>finally</code> to release anything that isn't memory: close a file, unlock a lock (you'll see this with threads), reset the terminal. Memory needs no clean-up, because Quill handles it. A <code>try</code> needs at least one <code>catch</code> or a <code>finally</code>.</p>
+
+<div class="quiz"><p>An exception is thrown inside <code>try</code> and no <code>catch</code> matches. Does the <code>finally</code> block run?</p>
+<button>No, the program stops immediately</button><button data-correct>Yes, then the exception carries on up</button><button>Only if there's a bare catch</button>
+<p class="why"><code>finally</code> always runs. After it, the uncaught exception continues to the caller.</p></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write <code>safeDivide(a: int, b: int) -&gt; int</code> that throws an <code>Error</code> when <code>b</code> is 0. Call it with a few pairs inside a <code>try</code>, printing either the result or the message.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def safeDivide(a: int, b: int) -> int:
+        if b == 0:
+            throw new Error("cannot divide " + str(a) + " by zero")
+        return a / b
+
+    static def main():
+        for b in [2, 0, 5]:
+            try:
+                print(Main.safeDivide(10, b))
+            catch Error as e:
+                print(e.message)
+</textarea></details></li>
+<li><p>Create a <code>ValidationError &lt; Error</code> with a <code>field</code> field. Write a <code>checkUsername(name: str)</code> method that throws it if the name is shorter than 3 characters or contains a space.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class ValidationError < Error:
+    field: str
+    def init(self, field: str, problem: str):
+        super.init(problem)
+        self.field = field
+
+class Main:
+    static def checkUsername(name: str):
+        if name.length() < 3:
+            throw new ValidationError("username", "must be at least 3 characters")
+        if name.contains(" "):
+            throw new ValidationError("username", "must not contain spaces")
+
+    static def main():
+        for n in ["ada", "al", "big bird"]:
+            try:
+                Main.checkUsername(n)
+                print(n, "is fine")
+            catch ValidationError as e:
+                print(n + ":", e.field, e.message)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What happens to an exception nobody catches?</summary><p>The program prints <code>error: uncaught exception: message</code> and exits with status 1.</p></details>
+<details><summary>Why put specific <code>catch</code> clauses before general ones?</summary><p>The first matching clause wins. A general <code>catch Error</code> first would take every error.</p></details>
+<details><summary>What is <code>finally</code> for?</summary><p>Clean-up that must happen however the block ends, such as closing or unlocking something.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>throw new Error("...")</code> reports a problem; it travels up until a <code>try</code>/<code>catch</code> handles it.</li>
+<li><code>catch Type as e</code> handles that type and its subclasses; clauses are tried in order.</li>
+<li>Subclass <code>Error</code> for your own exceptions; runtime errors are catchable <code>Error</code>s too.</li>
+<li><code>finally</code> always runs: use it for non-memory clean-up.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

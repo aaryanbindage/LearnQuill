@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parsing text formats</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="61-parsing-text">
+<main><article>
+<h1>Parsing text formats</h1>
+<p class="lede">Settings files, spreadsheets exported as CSV, log files, JSON from a web service: much of practical programming is turning text into data your program can use. This lesson goes from simple line-by-line formats up to a real recursive parser for JSON, with good error messages all the way.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Parse line-based formats with comments, sections and line-numbered errors.</li>
+<li>Load CSV with a header into objects and summarise it.</li>
+<li>Build a reusable <code>Scanner</code> that walks text character by character.</li>
+<li>Write a recursive-descent parser for JSON, and a pretty-printer for the result.</li>
+</ul><p class="time">About 70 minutes.</p></section>
+
+<h2>Line-based formats</h2>
+<p>The easiest formats have one record per line. A config file with <code>key = value</code> lines, blank lines and <code>#</code> comments needs only <code>lines</code>, <code>trim</code> and <code>indexOf</code>. The important part is the error handling: report the line number and what was wrong.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Config:
+    static def parse(text: str) -> Map[str, str]:
+        out = new Map[str, str]()
+        n = 0
+        for raw in text.lines():
+            n += 1
+            line = raw
+            hash = line.indexOf("#")
+            if hash >= 0:
+                line = line.substring(0, hash)      # strip comments
+            line = line.trim()
+            if line.isEmpty():
+                continue
+            eq = line.indexOf("=")
+            if eq < 1:
+                throw new Error("line " + str(n) + ": expected 'key = value', got '" + raw.trim() + "'")
+            key = line.substring(0, eq).trim()
+            if out.has(key):
+                throw new Error("line " + str(n) + ": '" + key + "' is set twice")
+            out[key] = line.substring(eq + 1, line.length()).trim()
+        return out
+
+class Main:
+    static def main():
+        text = "# game settings\nwidth = 800\nheight=600   # pixels\n\ntitle = Quill Quest\n"
+        cfg = Config.parse(text)
+        ks = cfg.keys()
+        ks.sort()
+        for k in ks:
+            print(k, "->", "'" + cfg[k] + "'")
+        for bad in ["width = 800\nfullscreen", "a = 1\nb = 2\na = 3"]:
+            try:
+                Config.parse(bad)
+            catch Error as e:
+                print("error:", e.message)
+</textarea>
+
+<h3>Sections</h3>
+<p>INI files group keys under <code>[section]</code> headers. That's one more piece of state: which section we're in. A map of maps holds the result.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Ini:
+    static def parse(text: str) -> Map[str, Map[str, str]]:
+        out = new Map[str, Map[str, str]]()
+        section = "general"
+        out[section] = new Map[str, str]()
+        n = 0
+        for raw in text.lines():
+            n += 1
+            line = raw.trim()
+            if line.isEmpty() or line.startsWith(";"):
+                continue
+            if line.startsWith("["):
+                if not line.endsWith("]"):
+                    throw new Error("line " + str(n) + ": missing ']'")
+                section = line.substring(1, line.length() - 1).trim()
+                if not out.has(section):
+                    out[section] = new Map[str, str]()
+                continue
+            eq = line.indexOf("=")
+            if eq < 1:
+                throw new Error("line " + str(n) + ": expected key = value")
+            out[section][line.substring(0, eq).trim()] = line.substring(eq + 1, line.length()).trim()
+        return out
+
+class Main:
+    static def main():
+        ini = Ini.parse("name = demo\n[window]\nwidth = 1024\nheight = 768\n; comment\n[audio]\nvolume = 7\n")
+        names = ini.keys()
+        names.sort()
+        for s in names:
+            keys = ini[s].keys()
+            keys.sort()
+            parts = new List[str]()
+            for k in keys:
+                parts.add(k + "=" + ini[s][k])
+            print("[" + s + "] " + ", ".join(parts))
+        print("window width + 1 =", ini["window"]["width"].toInt() + 1)
+</textarea>
+
+<h2>CSV into objects</h2>
+<p>CSV is the universal spreadsheet export. Read the header line to learn the column order (so the program still works if someone reorders the columns), turn each row into an object, and then the data is easy to query. Real CSV has quoted fields; use the state-machine splitter from lesson 55 for those. This example reads its data from input.</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="date,city,item,qty,price\n2026-03-01,Oslo,pen,3,150\n2026-03-01,Lima,book,1,1200\n2026-03-02,Oslo,book,2,1150\n2026-03-02,Pune,pen,10,140\n2026-03-03,Lima,pen,4,150\nbroken,row\n2026-03-03,Oslo,mug,1,800">
+bring std.console
+
+class Sale:
+    city: str
+    item: str
+    qty: int
+    price: int
+    def total(self) -> int:
+        return self.qty * self.price
+
+class SalesCsv:
+    static def load() -> List[Sale]:
+        header = Console.readLine().split(",")
+        col = new Map[str, int]()
+        for i in range(header.size()):
+            col[header[i].trim()] = i
+        for need in ["city", "item", "qty", "price"]:
+            if not col.has(need):
+                throw new Error("missing column '" + need + "'")
+        sales = new List[Sale]()
+        n = 1
+        line = Console.readLine()
+        while line != null:
+            n += 1
+            f = line.split(",")
+            if f.size() != header.size():
+                print("skipping line " + str(n) + ": expected " + str(header.size()) + " fields, got " + str(f.size()))
+            else:
+                s = new Sale()
+                s.city = f[col["city"]]
+                s.item = f[col["item"]]
+                s.qty = f[col["qty"]].toInt()
+                s.price = f[col["price"]].toInt()
+                sales.add(s)
+            line = Console.readLine()
+        return sales
+
+class Main:
+    static def main():
+        sales = SalesCsv.load()
+        byCity = new Map[str, int]()
+        for s in sales:
+            byCity[s.city] = byCity.getOr(s.city, 0) + s.total()
+        cities = byCity.keys()
+        cities.sort()
+        print(sales.size(), "sales loaded")
+        for c in cities:
+            print("  " + c.padRight(6, " ") + str(byCity[c]).padLeft(7, " "))
+</textarea>
+
+<div class="quiz"><p>Why look up columns by header name instead of fixed positions like <code>f[3]</code>?</p>
+<button>It's faster</button><button data-correct>The file keeps working if columns are added or reordered</button><button>CSV files don't have a fixed order</button>
+<p class="why">Exports change. Name-based lookup, plus a check that required columns exist, makes the loader robust and its errors clear.</p></div>
+
+<h2>A scanner</h2>
+<p>Formats that aren't line-based (JSON, arithmetic, programming languages) need finer control. A <code>Scanner</code> holds the text and a position, and offers small operations: look at the next character, take it, skip spaces, expect a specific character. Every parser you write from now on can use it.</p>
+<textarea class="code" data-lang="quill" data-module="scanner.ql">
+class Scanner:
+    text: str
+    pos: int
+    def init(self, text: str):
+        self.text = text
+
+    def atEnd(self) -> bool:
+        return self.pos >= self.text.length()
+
+    def peek(self) -> str:
+        if self.atEnd():
+            return ""
+        return self.text.charAt(self.pos)
+
+    def next(self) -> str:
+        c = self.peek()
+        self.pos += 1
+        return c
+
+    def skipSpaces(self):
+        while not self.atEnd() and (self.peek() == " " or self.peek() == "\n" or self.peek() == "\t" or self.peek() == "\r"):
+            self.pos += 1
+
+    def isDigit(self, c: str) -> bool:
+        return c != "" and c.byteAt(0) >= 48 and c.byteAt(0) <= 57
+
+    def expect(self, c: str):
+        if self.peek() != c:
+            self.fail("expected '" + c + "'")
+        self.pos += 1
+
+    def matchWord(self, w: str) -> bool:
+        if self.pos + w.length() <= self.text.length() and self.text.substring(self.pos, self.pos + w.length()) == w:
+            self.pos += w.length()
+            return true
+        return false
+
+    def fail(self, msg: str):
+        found = "end of input"
+        if not self.atEnd():
+            found = "'" + self.peek() + "'"
+        throw new Error("at position " + str(self.pos) + ": " + msg + ", found " + found)
+</textarea>
+
+<h2>Parsing JSON</h2>
+<p>JSON values are: numbers, strings, <code>true</code>, <code>false</code>, <code>null</code>, arrays <code>[ … ]</code> of values, and objects <code>{ "key": value, … }</code>. Arrays and objects contain values, so the grammar is <em>recursive</em>, and so is the parser: <code>value()</code> looks at the next character to decide which kind is coming, and calls itself for nested parts. This style is called <dfn>recursive descent</dfn>.</p>
+<p>First, classes for the parsed values, a small composite (lesson 53):</p>
+<textarea class="code" data-lang="quill" data-module="json.ql">
+bring scanner
+
+abstract class J:
+    abstract def show(self, indent: str) -> str
+
+class JNum < J:
+    v: float
+    def init(self, v: float):
+        self.v = v
+    def show(self, indent: str) -> str:
+        return str(self.v)
+
+class JStr < J:
+    v: str
+    def init(self, v: str):
+        self.v = v
+    def show(self, indent: str) -> str:
+        return "\"" + self.v + "\""
+
+class JLit < J:                      # true, false, null
+    word: str
+    def init(self, w: str):
+        self.word = w
+    def show(self, indent: str) -> str:
+        return self.word
+
+class JArr < J:
+    items: List[J]
+    def init(self):
+        self.items = new List[J]()
+    def show(self, indent: str) -> str:
+        if self.items.isEmpty():
+            return "[]"
+        inner = indent + "  "
+        parts = new List[str]()
+        for x in self.items:
+            parts.add(inner + x.show(inner))
+        return "[\n" + ",\n".join(parts) + "\n" + indent + "]"
+
+class JObj < J:
+    keys: List[str]                  # keeps the original order
+    vals: Map[str, J]
+    def init(self):
+        self.keys = new List[str]()
+        self.vals = new Map[str, J]()
+    def get(self, k: str) -> J:
+        return self.vals.getOr(k, null)
+    def show(self, indent: str) -> str:
+        if self.keys.isEmpty():
+            return "{}"
+        inner = indent + "  "
+        parts = new List[str]()
+        for k in self.keys:
+            parts.add(inner + "\"" + k + "\": " + self.vals[k].show(inner))
+        return "{\n" + ",\n".join(parts) + "\n" + indent + "}"
+
+class Json:
+    static def parse(text: str) -> J:
+        s = new Scanner(text)
+        v = Json.value(s)
+        s.skipSpaces()
+        if not s.atEnd():
+            s.fail("unexpected text after the value")
+        return v
+
+    static def value(s: Scanner) -> J:
+        s.skipSpaces()
+        c = s.peek()
+        if c == "{":
+            return Json.object(s)
+        if c == "[":
+            return Json.array(s)
+        if c == "\"":
+            return new JStr(Json.string(s))
+        if c == "-" or s.isDigit(c):
+            return Json.number(s)
+        for w in ["true", "false", "null"]:
+            if s.matchWord(w):
+                return new JLit(w)
+        s.fail("expected a value")
+        return null
+
+    static def object(s: Scanner) -> J:
+        o = new JObj()
+        s.expect("{")
+        s.skipSpaces()
+        if s.peek() == "}":
+            s.next()
+            return o
+        while true:
+            s.skipSpaces()
+            k = Json.string(s)
+            s.skipSpaces()
+            s.expect(":")
+            if not o.vals.has(k):
+                o.keys.add(k)
+            o.vals[k] = Json.value(s)
+            s.skipSpaces()
+            if s.peek() == ",":
+                s.next()
+            else:
+                s.expect("}")
+                return o
+
+    static def array(s: Scanner) -> J:
+        a = new JArr()
+        s.expect("[")
+        s.skipSpaces()
+        if s.peek() == "]":
+            s.next()
+            return a
+        while true:
+            a.items.add(Json.value(s))
+            s.skipSpaces()
+            if s.peek() == ",":
+                s.next()
+            else:
+                s.expect("]")
+                return a
+
+    static def string(s: Scanner) -> str:
+        s.expect("\"")
+        out = new List[str]()
+        while s.peek() != "\"":
+            if s.atEnd():
+                s.fail("unterminated string")
+            c = s.next()
+            if c == "\\":
+                e = s.next()
+                if e == "n":
+                    out.add("\n")
+                elif e == "t":
+                    out.add("\t")
+                else:
+                    out.add(e)             # \" \\ \/
+            else:
+                out.add(c)
+        s.next()
+        return "".join(out)
+
+    static def number(s: Scanner) -> J:
+        start = s.pos
+        if s.peek() == "-":
+            s.next()
+        if not s.isDigit(s.peek()):
+            s.fail("expected a digit")
+        while s.isDigit(s.peek()) or s.peek() == ".":
+            s.next()
+        return new JNum(s.text.substring(start, s.pos).toFloat())
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring json
+
+class Main:
+    static def main():
+        text = "{\"name\": \"Quill\", \"version\": 1.4, \"tags\": [\"lang\", \"llvm\"], \"stable\": true, \"author\": {\"handle\": \"ada\", \"stars\": 512}, \"deps\": []}"
+        doc = Json.parse(text)
+        print(doc.show(""))
+        o = doc as JObj
+        author = o.get("author") as JObj
+        stars = author.get("stars") as JNum
+        print("author stars:", stars.v)
+        tags = o.get("tags") as JArr
+        print("first tag:", (tags.items[0] as JStr).v)
+</textarea>
+<p>The structure of the parser mirrors the structure of the format: one method per kind of value, and the recursion handles any depth of nesting. Now try broken input. The scanner's <code>fail</code> gives a position and what it found:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring json
+
+class Main:
+    static def main():
+        for bad in ["{\"a\": 1,}", "[1, 2", "{\"a\" 1}", "[tru]", "\"no end", "{} {}"]:
+            try:
+                Json.parse(bad)
+                print("parsed?!", bad)
+            catch Error as e:
+                print(bad.padRight(10, " "), "->", e.message)
+</textarea>
+
+<div class="callout"><span class="label">Grammar first</span><p>Before writing a parser, write the grammar down. For JSON: <code>value = object | array | string | number | true | false | null</code>; <code>object = "{" [ string ":" value { "," string ":" value } ] "}"</code>. Each rule becomes one method. Lesson 67 uses exactly this technique for a programming language.</p></div>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Splitting on commas or spaces when fields can contain them (quoted CSV, JSON strings).</li>
+<li>Error messages with no line or position.</li>
+<li>Forgetting to check for leftover text after a complete value.</li>
+<li>Assuming input is well-formed because your own test files were.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add a <code>path</code> lookup to the JSON classes: <code>Json.at(doc, "author.handle")</code> follows object keys separated by dots.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring json
+
+class Main:
+    static def at(doc: J, path: str) -> J:
+        cur = doc
+        for k in path.split("."):
+            if not (cur instanceof JObj):
+                return null
+            cur = (cur as JObj).get(k)
+        return cur
+
+    static def main():
+        doc = Json.parse("{\"author\": {\"handle\": \"ada\", \"stars\": 512}}")
+        print(Main.at(doc, "author.handle").show(""))
+        print(Main.at(doc, "author.missing") == null)
+</textarea></details></li>
+<li><p>Make <code>Json.number</code> reject <code>1.2.3</code> and accept exponents like <code>2e10</code>.</p></li>
+<li><p>Parse a log format like <code>[12:04:31] WARN disk: 91% full</code> into objects with time, level, source and message, and count messages per level.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What makes a parser “recursive descent”?</summary><p>One method per grammar rule, calling each other (and themselves) to handle nested structure.</p></details>
+<details><summary>What should every parse error include?</summary><p>Where (line or position), what was expected, and what was found.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Line formats: strip comments, trim, split once, report line numbers.</li>
+<li>CSV: map header names to columns; validate row lengths.</li>
+<li>A scanner with peek/next/expect makes character-level parsing tidy.</li>
+<li>Recursive descent mirrors the grammar; JSON fits in about 150 lines.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

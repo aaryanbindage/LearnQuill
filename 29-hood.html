@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Under the hood: from Quill to LLVM IR</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="29-hood">
+<main><article>
+<h1>Under the hood: from Quill to LLVM IR</h1>
+<p class="lede">Every time you press Run, your Quill code goes through a pipeline: it's broken into tokens, parsed into a tree, checked, and turned into LLVM IR, the language that powers compilers for C, Rust and Swift. This lesson follows a program all the way down, so the things you've learned (objects, virtual calls, reference counting, exceptions) stop being magic.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Name the stages of the Quill compiler.</li>
+<li>Read the LLVM IR the compiler generates for a method.</li>
+<li>See how objects are laid out in memory, and how virtual calls find the right method.</li>
+<li>Use <code>quill hood</code> to inspect your own programs.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>The pipeline</h2>
+<pre>source.ql ──lex──▶ tokens ──parse──▶ syntax tree ──check + generate──▶ LLVM IR ──clang──▶ native program</pre>
+<ol>
+<li><strong>Lexing</strong> turns text into tokens: <code>class</code>, <code>Main</code>, <code>:</code>, and so on. Because Quill uses indentation, the lexer also invents <code>INDENT</code> and <code>DEDENT</code> tokens wherever the indentation changes, so the parser can treat blocks like brackets.</li>
+<li><strong>Parsing</strong> builds a tree of classes, methods, statements and expressions.</li>
+<li><strong>Checking and generation</strong> happen together: walking the tree, the compiler works out each expression's type, reports errors, and writes LLVM IR.</li>
+<li><strong>clang</strong> turns the IR into machine code. On this site, an interpreter runs the IR directly in your browser instead.</li>
+</ol>
+<p>You'll write your own lexer, parser and interpreter in the “Build a language” part of this course.</p>
+
+<h2>LLVM IR in one minute</h2>
+<p>LLVM IR looks like a very tidy assembly language. A few rules get you a long way:</p>
+<ul>
+<li><code>%name</code> is a temporary value; each one is assigned exactly once.</li>
+<li>Types are explicit: <code>i64</code> is a 64-bit int, <code>double</code> a float, <code>i1</code> a bool, <code>ptr</code> an address.</li>
+<li><code>alloca</code> reserves stack space, <code>load</code> and <code>store</code> read and write memory, <code>call</code> calls a function.</li>
+<li>Code is split into <dfn>basic blocks</dfn> with labels; <code>br</code> jumps between them.</li>
+</ul>
+<p>The example below has an extra pane: press Run and you'll see the IR generated for your own classes next to the output. Change the code and watch the IR change.</p>
+<textarea class="code" data-lang="quill" data-run data-ir>
+class Calc:
+    static def square(n: int) -> int:
+        return n * n
+
+    static def describe(n: int) -> str:
+        if n > 100:
+            return "big"
+        return "small"
+
+class Main:
+    static def main():
+        print(Calc.square(12), Calc.describe(Calc.square(12)))
+</textarea>
+<p>Look for <code>Calc.square</code>: it's a <code>mul i64</code> and a <code>ret</code>. Then find <code>Calc.describe</code>: an <code>icmp sgt</code> (signed greater-than), and a <code>br</code> that jumps to one of two blocks. An <code>if</code> is just a comparison and a conditional jump.</p>
+
+<h2>Objects in memory</h2>
+<p>Every object lives in a heap block that starts with a 16-byte <dfn>header</dfn> holding its strong and weak reference counts. The address your variable holds points <em>just past</em> the header. First comes a pointer to the class's <dfn>vtable</dfn>, then the fields in order. <code>quill hood --class</code> shows the layout:</p>
+<textarea class="code" data-lang="text">
+$ quill hood point.ql --class Point
+
+== Layout of Point ====================================
+  kind: yours   parent: -
+  a 16 byte header comes first: strong count at -16, weak count at -8
+
+  offset  field     Quill type  LLVM type  bytes
+  0       (vtable)  ptr         ptr        8
+  8       x         int         i64        8
+  16      y         float       double     8
+
+  payload 24 bytes, heap block 40 bytes
+
+  vtable (slot: method)
+    2: sum
+    0: drop (releases the fields)    1: interface table
+</textarea>
+<p>A subclass's fields come <em>after</em> its parent's, so a <code>Dog</code> looks exactly like an <code>Animal</code> at the start. That's why a <code>Dog</code> can be used wherever an <code>Animal</code> is expected: the fields an <code>Animal</code> method reads are at the same offsets.</p>
+
+<h2>How virtual calls work</h2>
+<p>Each class has one vtable, a table of method addresses. Slot 0 is the “drop” function that releases the object's fields, slot 1 points at the interface table, and each method gets a slot after that. A subclass starts with a copy of its parent's table and <em>overwrites</em> the slots it overrides.</p>
+<textarea class="code" data-lang="quill" data-run data-ir>
+class Animal:
+    def speak(self) -> str:
+        return "..."
+
+class Dog < Animal:
+    def speak(self) -> str:
+        return "Woof"
+
+class Main:
+    static def talk(a: Animal):
+        print(a.speak())
+
+    static def main():
+        Main.talk(new Animal())
+        Main.talk(new Dog())
+</textarea>
+<p>Find <code>Main.talk</code> in the IR. It doesn't call <code>Animal.speak</code> or <code>Dog.speak</code> by name. It loads the object's vtable pointer, picks slot 2, loads the function address stored there, and calls <em>that</em>. For an Animal the slot holds <code>Animal.speak</code>; for a Dog it holds <code>Dog.speak</code>. That's all “virtual” means: one indirect call, decided at run time.</p>
+
+<h2>Reference counting, visibly</h2>
+<p>Here's the real IR for a tiny method, <code>Point.sum</code>, which returns <code>self.x + self.y</code>, as annotated by <code>quill hood --ir</code>. It's longer than you'd guess:</p>
+<textarea class="code" data-lang="ir">
+  entry:
+    %self.1 = alloca ptr
+    store ptr %p.self, ptr %self.1
+    call void @quill_retain(ptr %p.self)                ; +1 reference
+    %t2 = load ptr, ptr %self.1
+    %t3 = icmp ne ptr %t2, null
+    br i1 %t3, label %chk.ok.4, label %chk.bad.5
+  chk.bad.5:
+    call void @quill_panic(...)                         ; "null pointer dereference"
+    store i32 1, ptr @quill_pending
+    br label %unw.7
+  chk.ok.4:
+    %t8 = getelementptr %"Point", ptr %t2, i32 0, i32 1
+    %t9 = load i64, ptr %t8                             ; self.x
+    ...
+    %t16 = sitofp i64 %t9 to double                     ; int → float
+    %t17 = fadd double %t16, %t15                       ; the actual addition
+    %t18 = load ptr, ptr %self.1
+    call void @quill_release_obj(ptr %t18)              ; -1 reference
+    ret double %t17
+  unw.7:                                                ; cleanup if an exception passes through
+    %unw.7.1 = load ptr, ptr %self.1
+    call void @quill_release_obj(ptr %unw.7.1)
+    br label %unw.exit.6
+</textarea>
+<p>Every safety feature you rely on is visible here:</p>
+<ul>
+<li><strong>Reference counting</strong>: <code>self</code> is retained on entry and released on exit, so the object can't vanish mid-method.</li>
+<li><strong>Null checks</strong>: before reading a field, the compiler checks for null and jumps to a panic if needed. That's why Quill prints “null pointer dereference” instead of crashing.</li>
+<li><strong>Exceptions</strong>: the <code>unw</code> blocks release locals when an error unwinds through, which is why nothing leaks when you <code>throw</code>.</li>
+</ul>
+<p>The real work is two instructions: <code>sitofp</code> and <code>fadd</code>. When clang optimises the program (<code>-O1</code>), it removes much of the rest.</p>
+
+<h2>Using quill hood</h2>
+<p>On your own machine (lesson 30 shows how to install Quill), <code>quill hood</code> explains any program:</p>
+<textarea class="code" data-lang="sh">
+quill hood program.ql                       # an overview of the whole pipeline
+quill hood program.ql --only classes        # every class: size, parent, vtable slots
+quill hood program.ql --only generics       # what each generic instantiation cost
+quill hood program.ql --only functions      # the biggest functions, with retains and releases
+quill hood program.ql --class Point         # one class's memory layout
+quill hood program.ql --ir Main.main        # one function's IR, annotated
+quill hood program.ql --only build          # the exact clang commands and timings
+</textarea>
+<p>For example, <code>--only generics</code> shows the cost of templates. Using <code>List[Shape]</code> compiles all of <code>List</code>'s 24 methods again just for <code>Shape</code>:</p>
+<textarea class="code" data-lang="text">
+== Generics ==========================================================
+  Generics are templates: every method is compiled again for each type.
+  instance      template  methods  instructions
+  List[Shape]   List[T]   24       2163
+  List[int]     List[T]   24       2044
+  List[str]     List[T]   24       2160
+</textarea>
+
+<div class="quiz"><p>How does <code>a.speak()</code> know to run <code>Dog.speak</code> when <code>a</code> is declared as an <code>Animal</code>?</p>
+<button>The compiler checks the variable's declared type</button><button data-correct>It looks up the method in the object's own vtable at run time</button><button>It tries each subclass in turn</button>
+<p class="why">Each object points at its class's vtable. The call reads the address from the right slot, so the object's real class decides.</p></div>
+
+<div class="callout"><span class="label">Why learn this?</span><p>You don't need IR to write Quill. But knowing what's underneath tells you what things cost: a virtual call is one extra load, a <code>+</code> on strings allocates, and every generic instantiation adds code. It also makes compiler errors and crashes much less mysterious.</p></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>In the first IR example, add a <code>while</code> loop to a method (say, summing 1 to n) and find the loop in the IR. Which instruction jumps back to the top?</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run data-ir>
+class Calc:
+    static def sumTo(n: int) -> int:
+        total = 0
+        i = 1
+        while i <= n:
+            total += i
+            i += 1
+        return total
+
+class Main:
+    static def main():
+        print(Calc.sumTo(100))
+</textarea>
+<p>There's a block that tests <code>i &lt;= n</code> with <code>icmp sle</code>, a body block, and at the end of the body an unconditional <code>br</code> back to the test block. A loop is just a jump backwards.</p></details></li>
+<li><p>Add a third class, <code>Puppy &lt; Dog</code>, that doesn't override <code>speak</code>. Predict what <code>Main.talk(new Puppy())</code> prints, then check. What's in Puppy's vtable slot?</p>
+<details><summary>Show answer</summary><p>It prints “Woof”. Puppy's vtable is a copy of Dog's, so its <code>speak</code> slot holds <code>Dog.speak</code>.</p></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does the lexer add because Quill uses indentation?</summary><p>INDENT and DEDENT tokens (and NEWLINE), so blocks can be parsed like bracketed groups.</p></details>
+<details><summary>What's at offset 0 of every object?</summary><p>A pointer to its class's vtable. The reference counts sit in a header just before it.</p></details>
+<details><summary>Name three things the compiler adds that you didn't write.</summary><p>Retains and releases, null checks, and exception cleanup paths (also: checks after calls for thrown exceptions).</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Quill: lex → parse → check and generate LLVM IR → clang (or the in-browser interpreter).</li>
+<li>Objects: header (counts), vtable pointer, then fields, parents' first.</li>
+<li>Virtual calls are an indirect call through a vtable slot.</li>
+<li><code>quill hood</code> shows layouts, IR, generic costs and build commands.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

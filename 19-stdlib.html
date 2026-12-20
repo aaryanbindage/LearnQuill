@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The standard library: math, random and stats</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="19-stdlib">
+<main><article>
+<h1>The standard library: math, random and stats</h1>
+<p class="lede">You already know how to <code>bring</code> your own modules. Quill ships some modules too, in a folder called <code>std</code>. They're written in Quill, they work everywhere Quill works, and they save you from writing square roots and random number generators by hand.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Bring standard modules with <code>bring std.name</code>.</li>
+<li>Use <code>Math</code> for roots, powers, trigonometry and integer helpers.</li>
+<li>Generate repeatable random numbers with <code>Random</code>.</li>
+<li>Summarise data with <code>Stats</code>.</li>
+<li>Handle the errors the library throws, and avoid name clashes with aliases.</li>
+</ul><p class="time">About 45 minutes.</p></section>
+
+<h2>Bringing a standard module</h2>
+<p>A standard module is brought in the same way as one of yours, but its name starts with <code>std.</code>. There's no package to install and no configuration file:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.math
+
+class Main:
+    static def main():
+        print(Math.sqrt(2.0))
+        print(Math.pi())
+        print(Math.pow(2, 0.5))
+        print(Math.hypot(3, 4))
+</textarea>
+<p><code>Math</code> is a class full of static methods, the same idea as the <code>Temperature</code> class you wrote in lesson 7. Float functions accept ints too, so <code>Math.hypot(3, 4)</code> is fine.</p>
+
+<h2>Math: what's in the box</h2>
+<table>
+<tr><th>Group</th><th>Methods</th></tr>
+<tr><td>Constants</td><td><code>pi()</code>, <code>e()</code>, <code>tau()</code></td></tr>
+<tr><td>Signs and limits</td><td><code>abs</code>, <code>sign</code>, <code>min</code>, <code>max</code>, <code>clamp</code>, <code>lerp</code> (and <code>iabs</code>, <code>imin</code>, <code>imax</code>, <code>iclamp</code> for ints)</td></tr>
+<tr><td>Rounding</td><td><code>floor</code>, <code>ceil</code>, <code>round</code>, <code>trunc</code>: results stay <code>float</code></td></tr>
+<tr><td>Powers and logs</td><td><code>sqrt</code>, <code>cbrt</code>, <code>pow</code>, <code>hypot</code>, <code>exp</code>, <code>ln</code>, <code>log10</code>, <code>log2</code>, <code>logBase</code></td></tr>
+<tr><td>Trigonometry</td><td><code>sin</code>, <code>cos</code>, <code>tan</code>, <code>asin</code>, <code>acos</code>, <code>atan</code>, <code>atan2</code>, <code>toRadians</code>, <code>toDegrees</code></td></tr>
+<tr><td>Integers</td><td><code>ipow</code>, <code>mod</code>, <code>gcd</code>, <code>lcm</code>, <code>isqrt</code>, <code>isPrime</code>, <code>factorial</code>, <code>fib</code></td></tr>
+</table>
+<p>The pattern is simple: if a name starts with <code>i</code>, it works on ints and gives back an int.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.math
+
+class Main:
+    static def main():
+        print("gcd(84, 36) =", Math.gcd(84, 36))
+        print("lcm(4, 6) =", Math.lcm(4, 6))
+        print("2^20 =", Math.ipow(2, 20))
+        print("isqrt(99) =", Math.isqrt(99))
+        print("20! =", Math.factorial(20))
+        for n in range(90, 100):
+            if Math.isPrime(n):
+                print(n, "is prime")
+</textarea>
+
+<h3>Angles are in radians</h3>
+<p>Trigonometry works in <dfn>radians</dfn>, where a full turn is 2π (that's <code>tau()</code>). Convert with <code>toRadians</code> if you think in degrees:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.math
+
+class Main:
+    static def main():
+        deg = 0
+        while deg <= 360:
+            r = Math.toRadians(deg)
+            s = Math.round(Math.sin(r) * 1000) / 1000
+            print(deg, "degrees: sin =", s)
+            deg += 45
+</textarea>
+<div class="callout"><span class="label">Why a while loop?</span><p><code>range</code> only counts up by one, so stepping by 45 needs a <code>while</code> loop. Try changing it to <code>for deg in range(0, 361, 45):</code> and read the compiler's complaint. When you're unsure whether something exists, a ten-second experiment beats guessing.</p></div>
+
+<h3>Mod that behaves</h3>
+<p>The <code>%</code> operator keeps the sign of the left side, so <code>-1 % 5</code> is <code>-1</code>. That's awkward for things like “wrap around a clock”. <code>Math.mod</code> takes the sign of the divisor instead:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.math
+
+class Main:
+    static def main():
+        print(-1 % 5, Math.mod(-1, 5))
+        hour = 2
+        print("5 hours before 2 o'clock is", Math.mod(hour - 5, 12))
+</textarea>
+
+<h2>Random numbers</h2>
+<p><code>Random</code> is a seedable generator. You give it a starting number, the <dfn>seed</dfn>, and it produces a sequence that looks random. The same seed always gives the same sequence, on every computer. That's a feature: your tests and your bug reports are repeatable.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.random
+
+class Main:
+    static def main():
+        r = new Random(42)
+        print("dice:", r.between(1, 6), r.between(1, 6), r.between(1, 6))
+        print("0..9:", r.nextInt(10))
+        print("coin:", r.nextBool())
+        print("float:", r.nextFloat())
+        names = ["Ada", "Grace", "Linus", "Barbara"]
+        print("winner:", names[r.index(names.size())])
+</textarea>
+<p>Run it twice: the output doesn't change. Change <code>42</code> to another seed and it does.</p>
+<table>
+<tr><th>Call</th><th>Gives</th></tr>
+<tr><td><code>r.next()</code></td><td>0 to 2147483647</td></tr>
+<tr><td><code>r.nextInt(n)</code></td><td>0 ≤ x &lt; n</td></tr>
+<tr><td><code>r.between(a, b)</code></td><td>a ≤ x ≤ b, both ends included</td></tr>
+<tr><td><code>r.nextFloat()</code></td><td>0.0 ≤ x &lt; 1.0</td></tr>
+<tr><td><code>r.nextBool()</code></td><td>true or false</td></tr>
+<tr><td><code>r.index(size)</code></td><td>a valid index into a list of that size</td></tr>
+</table>
+
+<h3>Shuffling</h3>
+<p>The standard way to shuffle a list fairly is the <dfn>Fisher–Yates</dfn> shuffle: walk from the end, swapping each item with a random earlier (or the same) position.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.random
+
+class Main:
+    static def shuffle(xs: List[str], r: Random):
+        i = xs.size() - 1
+        while i > 0:
+            j = r.nextInt(i + 1)
+            tmp = xs[i]
+            xs[i] = xs[j]
+            xs[j] = tmp
+            i -= 1
+
+    static def main():
+        deck = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"]
+        Main.shuffle(deck, new Random(7))
+        print(", ".join(deck))
+</textarea>
+<div class="callout warn"><span class="label">Not for secrets</span><p><code>Random</code> is predictable by design. Anyone who knows the seed knows every number. Never use it for passwords, keys or tokens. For those there's <code>Crypto.randomBytes</code>, which you'll meet in lesson 23.</p></div>
+
+<div class="quiz"><p>Two programs both create <code>new Random(5)</code> and call <code>nextInt(100)</code> three times. What happens?</p>
+<button>They print different numbers, since it's random</button><button data-correct>They print the same three numbers</button><button>It's a compile error to use the same seed twice</button>
+<p class="why">A seeded generator is completely determined by its seed. Same seed, same sequence.</p></div>
+
+<h2>Statistics</h2>
+<p><code>Stats</code> summarises a list of numbers. The plain versions take <code>List[float]</code>; versions starting with <code>i</code> take <code>List[int]</code>.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.stats
+
+class Main:
+    static def main():
+        temps: List[float] = [21.5, 23.0, 19.8, 25.1, 22.4, 20.0, 24.3]
+        print("mean   ", Stats.mean(temps))
+        print("median ", Stats.median(temps))
+        print("stddev ", Stats.stddev(temps))
+        print("range  ", Stats.range(temps))
+        scores = [70, 85, 92, 61, 85]
+        print("total", Stats.isum(scores), "median", Stats.imedian(scores))
+</textarea>
+<p>Inputs are never changed: <code>median</code> sorts a copy, not your list.</p>
+
+<h2>When the library says no</h2>
+<p>Library methods throw an <code>Error</code> when you give them something they can't handle, such as the mean of an empty list. You already know what to do about that:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.stats
+
+class Main:
+    static def main():
+        empty: List[float] = []
+        try:
+            print(Stats.mean(empty))
+        catch Error as e:
+            print("couldn't compute:", e.message)
+</textarea>
+
+<h2>Name clashes and aliases</h2>
+<p>What if you already have a class called <code>Random</code>? Bring the module under an alias, and its classes get a prefix:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.random as rng
+
+class Random:
+    static def pick() -> int:
+        return 4    # chosen by fair dice roll
+
+class Main:
+    static def main():
+        print(Random.pick())
+        g = new rng.Random(1)
+        print(g.between(1, 6))
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Forgetting the <code>bring</code>: the compiler reports an unknown class <code>Math</code>.</li>
+<li>Expecting <code>Math.floor(2.7)</code> to be an <code>int</code>. It's <code>2.0</code>; wrap it in <code>int(...)</code>, or use <code>(2.7).floor()</code>, which does return an int.</li>
+<li>Passing degrees to <code>Math.sin</code>.</li>
+<li>Creating a new <code>Random</code> with the same seed inside a loop: you get the same “random” number every time. Create it once, outside.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Simulate 6000 rolls of a die with seed 1 and print how many times each face came up.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring std.random
+
+class Main:
+    static def main():
+        r = new Random(1)
+        counts = new Array[int](7)
+        for i in range(6000):
+            counts[r.between(1, 6)] += 1
+        for face in range(1, 7):
+            print(face, counts[face])
+</textarea></details></li>
+<li><p>Write <code>distance(x1, y1, x2, y2)</code> using <code>Math.hypot</code>, and print the perimeter of the triangle (0,0), (3,0), (3,4).</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring std.math
+
+class Main:
+    static def distance(x1: float, y1: float, x2: float, y2: float) -> float:
+        return Math.hypot(x2 - x1, y2 - y1)
+
+    static def main():
+        p = Main.distance(0, 0, 3, 0) + Main.distance(3, 0, 3, 4) + Main.distance(3, 4, 0, 0)
+        print(p)
+</textarea></details></li>
+<li><p>Simplify the fraction 84/126 using <code>Math.gcd</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring std.math
+
+class Main:
+    static def main():
+        a = 84
+        b = 126
+        g = Math.gcd(a, b)
+        print(str(a / g) + "/" + str(b / g))
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>How do you use the math module?</summary><p><code>bring std.math</code> at the top of the file, then call <code>Math.something(...)</code>.</p></details>
+<details><summary>Why is a seeded generator useful?</summary><p>Runs are repeatable, so tests and bugs can be reproduced exactly.</p></details>
+<details><summary>What's the difference between <code>-7 % 3</code> and <code>Math.mod(-7, 3)</code>?</summary><p><code>%</code> gives <code>-1</code> (sign of the left side); <code>Math.mod</code> gives <code>2</code> (sign of the divisor).</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>bring std.math</code>, <code>std.random</code>, <code>std.stats</code>: no install needed.</li>
+<li><code>Math</code> is all static methods; <code>i</code>-prefixed ones work on ints.</li>
+<li><code>new Random(seed)</code> gives a repeatable sequence. Never use it for secrets.</li>
+<li>Library errors are ordinary <code>Error</code>s; catch them. Aliases avoid name clashes.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

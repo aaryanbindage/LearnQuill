@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mastery review and self-assessment</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+<style>
+.sa { list-style: none; padding-left: 0; }
+.sa li { margin: .45rem 0; }
+.sa label { cursor: pointer; }
+.sa input { margin-right: .5rem; }
+</style>
+</head>
+<body data-slug="79-mastery-review">
+<main><article>
+<h1>Mastery review and self-assessment</h1>
+<p class="lede">Before the final capstone, check honestly where you stand. This page has three parts: a checklist of skills for every part of the course, five “predict the output” programs that test whether your mental model of Quill is exact, and ten questions to answer out loud. Gaps are normal; the point is to know exactly which lessons to revisit.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Assess yourself against every part of the course.</li>
+<li>Predict the exact output of tricky programs, then check.</li>
+<li>Explain the core ideas in your own words.</li>
+<li>Make a short study plan for your gaps.</li>
+</ul><p class="time">About 60 minutes, plus revisiting.</p></section>
+
+<h2>How to use this page</h2>
+<ul>
+<li>Tick only what you can do <em>without looking anything up</em>, and could explain to someone else. Your ticks are saved in this browser.</li>
+<li>★ marks core skills. Aim for every ★ and at least 85% overall before starting lesson 80.</li>
+<li>For each unticked item, open the linked lesson, redo its exercises, then come back.</li>
+</ul>
+<div class="callout"><span class="label">Your score</span><span id="sa-score">Tick the skills you have.</span></div>
+
+<h3>Foundations (lessons 1–7)</h3>
+<ul class="sa">
+<li><label><input type="checkbox" data-core="1">Write, run and build a program; read a compile error and fix it ★</label> <a href="01-hello.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Predict integer division, remainder and float printing results ★</label> <a href="03-numbers.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Use strings: slicing with <code>substring</code>, searching, splitting, padding ★</label> <a href="04-strings.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Write loops with <code>range</code>, <code>while</code>, <code>break</code> and <code>continue</code> without off-by-one errors ★</label> <a href="06-loops.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Split a program into well-named static methods</label> <a href="07-methods.html">review</a></li>
+</ul>
+
+<h3>Classes and objects (8–12)</h3>
+<ul class="sa">
+<li><label><input type="checkbox" data-core="1">Design a class with fields, <code>init</code> and methods; explain what <code>self</code> is ★</label> <a href="08-classes.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Predict which method runs with inheritance, overriding and <code>super</code> ★</label> <a href="09-inheritance.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Choose between an abstract class and an interface ★</label> <a href="11-abstract-interfaces.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Use <code>instanceof</code>, casts and null checks safely</label> <a href="12-types-null.html">review</a></li>
+</ul>
+
+<h3>Collections and bigger programs (13–23)</h3>
+<ul class="sa">
+<li><label><input type="checkbox" data-core="1">Pick List, Array, Map or Set for a job and explain why ★</label> <a href="15-sets-sorting.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Know that two variables can refer to the same list, and when that matters ★</label> <a href="13-lists.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Write a generic class with type parameters</label> <a href="16-generics.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Throw, catch and clean up with <code>finally</code>; predict the order of output ★</label> <a href="17-exceptions.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Split code into modules with <code>bring</code> ★</label> <a href="18-modules.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Read and validate console input; work with bits and bytes</label> <a href="21-input.html">review</a></li>
+</ul>
+
+<h3>Memory and systems (24–29)</h3>
+<ul class="sa">
+<li><label><input type="checkbox" data-core="1">Trace reference counts and spot a cycle that leaks ★</label> <a href="24-memory.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Break a cycle with a <code>weak</code> reference and read it safely ★</label> <a href="25-weak.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Use <code>deinit</code> to release resources</label> <a href="26-deinit.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Share data between threads correctly with a Mutex ★</label> <a href="27-threads.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Explain object layout, vtables and what <code>quill hood</code> shows</label> <a href="29-hood.html">review</a></li>
+</ul>
+
+<h3>The toolchain (30–35)</h3>
+<ul class="sa">
+<li><label><input type="checkbox" data-core="1">Create a project, add dependencies, and explain the lock file ★</label> <a href="31-packages.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Find a leak or race with <code>--check</code> and the sanitizers ★</label> <a href="32-check.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Call a C library through native bindings</label> <a href="33-native.html">review</a></li>
+</ul>
+
+<h3>Data structures and algorithms (36–50)</h3>
+<ul class="sa">
+<li><label><input type="checkbox" data-core="1">State the big-O of your code and of each collection operation ★</label> <a href="36-complexity.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Implement a linked list, stack, queue, hash table and binary search tree</label> <a href="40-trees.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Use a heap as a priority queue ★</label> <a href="41-heaps.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Write a correct binary search ★</label> <a href="44-searching.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Recognise a dynamic programming problem and write the recurrence ★</label> <a href="47-dynamic-programming.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Find shortest paths with BFS and Dijkstra ★</label> <a href="49-shortest-paths.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Solve a constraint problem with backtracking</label> <a href="46-backtracking.html">review</a></li>
+</ul>
+
+<h3>Design and practice (51–65)</h3>
+<ul class="sa">
+<li><label><input type="checkbox" data-core="1">Depend on interfaces, not implementations, and inject dependencies ★</label> <a href="51-solid.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Name and apply strategy, observer, command, decorator and composite</label> <a href="54-behavioral.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Model behaviour with an explicit state machine ★</label> <a href="55-state-machines.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Decide between exceptions and result values for an error ★</label> <a href="58-error-design.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Write unit and property tests; make a failing test exit non-zero ★</label> <a href="59-testing.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Debug systematically: reproduce, shrink, hypothesise, verify ★</label> <a href="60-debugging.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Write a recursive descent parser for a data format</label> <a href="61-parsing-text.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Compare floats safely and handle money as integers</label> <a href="63-floats.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Hash passwords correctly and avoid rolling your own crypto</label> <a href="64-crypto.html">review</a></li>
+</ul>
+
+<h3>Languages, web and professional practice (66–78)</h3>
+<ul class="sa">
+<li><label><input type="checkbox" data-core="1">Write a lexer, a parser and a tree-walking interpreter ★</label> <a href="68-ast-interpreter.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Compile to bytecode and explain why a VM can be faster</label> <a href="70-bytecode-vm.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Build a website and a desktop app with <code>quill web</code></label> <a href="73-desktop-apps.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Lay out a project in layers with one-way dependencies ★</label> <a href="74-project-structure.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Benchmark honestly and profile before optimising ★</label> <a href="75-performance.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Split work across threads and explain load imbalance</label> <a href="76-concurrency-patterns.html">review</a></li>
+<li><label><input type="checkbox" data-core="1">Refactor safely behind a characterisation test ★</label> <a href="77-clean-code.html">review</a></li>
+<li><label><input type="checkbox" data-core="0">Find your way around the compiler's source and change it</label> <a href="78-reading-compiler.html">review</a></li>
+</ul>
+
+<h2>Predict the output</h2>
+<p>For each program, write down exactly what it prints <em>before</em> you press Run. Exact means every line, in order. If you're wrong, the explanation tells you which lesson to revisit.</p>
+
+<h3>1. Exceptions and finally</h3>
+<textarea class="code" data-lang="quill" data-run>
+class T:
+    static def f(n: int) -> int:
+        try:
+            if n < 0:
+                throw new Error("negative")
+            return n * 2
+        finally:
+            print("finally", n)
+
+class Main:
+    static def main():
+        print(T.f(3))
+        try:
+            print(T.f(-1))
+            print("after")
+        catch Error as e:
+            print("caught", e.message)
+</textarea>
+<details><summary>Explanation</summary><p><code>finally</code> runs before the function actually returns, so “finally 3” comes before 6. For −1, the <code>finally</code> runs while the exception passes through, then the outer <code>catch</code> handles it; neither the inner <code>print</code> nor “after” runs. Lesson 17.</p></details>
+
+<h3>2. Virtual dispatch</h3>
+<textarea class="code" data-lang="quill" data-run>
+class Animal:
+    def sound(self) -> str:
+        return "..."
+    def speak(self) -> str:
+        return self.sound() + "!"
+
+class Dog < Animal:
+    def sound(self) -> str:
+        return "woof"
+
+class Puppy < Dog:
+    def speak(self) -> str:
+        return "tiny " + super.speak()
+
+class Main:
+    static def main():
+        zoo: List[Animal] = [new Animal(), new Dog(), new Puppy()]
+        for a in zoo:
+            print(a.speak())
+</textarea>
+<details><summary>Explanation</summary><p><code>self.sound()</code> inside <code>Animal.speak</code> is a virtual call: it uses the object's real class, so a Puppy still says “woof”. <code>super.speak()</code> calls the parent's version directly, but <code>self</code> is still the Puppy. Lessons 9 and 29.</p></details>
+
+<h3>3. Numbers</h3>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print(7 / 2, -7 / 2, -7 % 2, 7.0 / 2)
+        print(0.1 + 0.2, 0.1 + 0.2 == 0.3)
+        print(10 / 3 * 3, 10 * 3 / 3)
+</textarea>
+<details><summary>Explanation</summary><p>Integer division truncates toward zero (−7/2 is −3, not −4), and the remainder takes the sign of the left side. <code>0.1 + 0.2</code> <em>prints</em> as 0.3 because floats print with six significant digits, but it isn't equal to 0.3. And order matters: <code>10 / 3</code> is 3 before multiplying. Lessons 3 and 63.</p></details>
+
+<h3>4. Memory</h3>
+<textarea class="code" data-lang="quill" data-run>
+class Node:
+    name: str
+    next: Node
+    prev: weak Node
+    def init(self, name: str):
+        self.name = name
+
+class Main:
+    static def build(useWeak: bool):
+        a = new Node("a")
+        b = new Node("b")
+        a.next = b
+        if useWeak:
+            b.prev = a
+        else:
+            b.next = a
+
+    static def main():
+        base = heap_live()
+        Main.build(true)
+        print("weak back-link leaks", heap_live() - base)
+        Main.build(false)
+        print("strong back-link leaks", heap_live() - base)
+</textarea>
+<details><summary>Explanation</summary><p>With a weak back-link, when <code>build</code> returns, <code>a</code>'s count drops to 0, it's freed, and that releases <code>b</code>. With two strong links, each node keeps the other at count 1 for ever: two objects (the strings are literals, which are never counted). Lessons 24 and 25.</p></details>
+
+<h3>5. References and values</h3>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        xs = [5, 3, 8]
+        ys = xs
+        ys.add(1)
+        xs.sort()
+        print(", ".join(Main.strs(ys)), "|", xs.size())
+        s = "ab"
+        t = s
+        t += "c"
+        print(s, t)
+
+    static def strs(xs: List[int]) -> List[str]:
+        out = new List[str]()
+        for x in xs:
+            out.add(str(x))
+        return out
+</textarea>
+<details><summary>Explanation</summary><p><code>ys = xs</code> doesn't copy: both names refer to one list, so the add and the sort affect both. Strings, though, can't be changed: <code>t += "c"</code> makes a new string and points <code>t</code> at it, leaving <code>s</code> alone. Lessons 13 and 57.</p></details>
+
+<div class="quiz"><p>How many of the five did you predict exactly?</p>
+<button>Two or fewer</button><button>Three or four</button><button data-correct>All five, or I now understand every one I missed</button>
+<p class="why">The goal isn't a perfect first score: it's that every surprise now makes sense. If one still doesn't, revisit its lesson before the capstone.</p></div>
+
+<h2>Ten questions to answer out loud</h2>
+<p>Explain each in two minutes or less, to a friend, a rubber duck, or a recording. If you get stuck, that's your next lesson to revisit.</p>
+<ol>
+<li>What happens, step by step, between typing <code>quill run hello.ql</code> and seeing output?</li>
+<li>Why does Quill need <code>weak</code>, and why doesn't a garbage-collected language?</li>
+<li>When would you use an interface instead of inheritance?</li>
+<li>What is a data race, and what are two ways to avoid one?</li>
+<li>How does a hash map find a key in O(1) on average, and when does it get slow?</li>
+<li>Why does binary search need sorted data, and what's the classic bug in writing it?</li>
+<li>When are exceptions the right tool for errors, and when are result values better?</li>
+<li>How would you find out why a program is slow?</li>
+<li>What does each stage of an interpreter do: lexer, parser, evaluator?</li>
+<li>How would you structure a 10,000-line program so it stays easy to change?</li>
+</ol>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Timed challenge (30 minutes, no notes): write a program that reads lines of <code>name score</code> from input and prints the top three, highest first, with ties broken alphabetically. Handle bad lines with a clear message.</p></li>
+<li><p>Timed challenge (45 minutes): a <code>Cache[K, V]</code> that keeps at most n entries and evicts the least recently used. State the big-O of <code>get</code> and <code>put</code>.</p></li>
+<li><p>Pick the lowest-scoring part of your checklist and redo its project (p1–p6) from scratch without looking at your old code. Compare the two versions.</p></li>
+<li><p>Write a sixth predict-the-output program for a friend, about something that surprised you in this course.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Are you ready for the capstone?</summary><p>If you have every ★, at least 85% overall, and could answer most of the ten questions without notes, yes. Otherwise, a week of focused revisiting will get you there; that's normal.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Self-assessment turns “I think I know it” into a concrete study list.</li>
+<li>Exact output prediction tests your mental model; surprises point to lessons.</li>
+<li>Explaining out loud reveals gaps that reading hides.</li>
+</ul></section>
+</article></main>
+<script>
+(function () {
+  var KEY = "lq-review";
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+  var boxes = Array.prototype.slice.call(document.querySelectorAll(".sa input[type=checkbox]"));
+  boxes.forEach(function (cb, i) {
+    cb.checked = !!saved[i];
+    cb.addEventListener("change", function () {
+      saved[i] = cb.checked;
+      try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {}
+      update();
+    });
+  });
+  function update() {
+    var done = boxes.filter(function (b) { return b.checked; }).length;
+    var core = boxes.filter(function (b) { return b.dataset.core === "1"; });
+    var coreDone = core.filter(function (b) { return b.checked; }).length;
+    var pct = Math.round(done / boxes.length * 100);
+    document.getElementById("sa-score").textContent = done + " / " + boxes.length + " (" + pct + "%) · core ★ " + coreDone + " / " + core.length +
+      (pct >= 85 && coreDone === core.length ? " · ready for the capstone!" : "");
+  }
+  update();
+})();
+</script>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

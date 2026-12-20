@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calling C code</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="33-native">
+<main><article>
+<h1>Calling C code</h1>
+<p class="lede">Decades of excellent code is written in C: compression, image formats, databases, maths libraries, operating system interfaces. Quill can call it directly. You declare what a C function looks like, and Quill converts the arguments, makes the call and converts the result. For whole libraries, <code>quill wrap</code> writes the declarations for you.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Bind a single C function with a <code>native</code> method.</li>
+<li>Compile your own C file into a Quill program.</li>
+<li>Wrap a whole C header with <code>quill wrap</code>, including handles that free themselves.</li>
+<li>Understand exactly which guarantees you give up.</li>
+</ul><p class="time">About 50 minutes. The examples need Quill installed (lesson 30): native code can't run in the browser.</p></section>
+
+<h2>One function by hand</h2>
+<p>C's maths library has functions Quill doesn't. Here's how to borrow three of them:</p>
+<textarea class="code" data-lang="quill" data-file="nat.ql">
+native link "m"                  # link the C maths library, like -lm
+
+class C:
+    native static def hypot(a: float, b: float) -> float = "hypot(double, double) -> double"
+    native static def cbrt(x: float) -> float = "cbrt(double) -> double"
+    native static def strlen(s: str) -> int = "strlen(cstr) -> size_t"
+
+class Main:
+    static def main():
+        print(C.hypot(3, 4), C.cbrt(27), C.strlen("quill"))
+</textarea>
+<textarea class="code" data-lang="sh">
+$ quill run nat.ql
+note: native (C/C++) code is linked in via nat.ql. The compiler cannot check it; ...
+5 3 5
+</textarea>
+<p>A <code>native</code> method has no body. Instead, a string describes the C function: <code>symbol(ctype, …) -&gt; ctype</code>. Quill checks that the C types fit the Quill types, then generates the conversion and the call.</p>
+<table>
+<tr><th>C type in the string</th><th>Quill type</th></tr>
+<tr><td><code>char short int long llong size_t i8…i64 u8…u64</code></td><td><code>int</code></td></tr>
+<tr><td><code>float double</code></td><td><code>float</code></td></tr>
+<tr><td><code>bool</code></td><td><code>bool</code></td></tr>
+<tr><td><code>cstr</code> (a <code>const char *</code>)</td><td><code>str</code></td></tr>
+<tr><td><code>ptr</code> (any other pointer)</td><td><code>int</code>, an address</td></tr>
+</table>
+
+<h2>Your own C file</h2>
+<p>Sometimes you have a small C file, maybe a speed-critical loop or code you've been given. <code>native source</code> compiles it along with your program. No Makefile needed:</p>
+<textarea class="code" data-lang="c" data-file="stats.c">
+long sum_squares(long n) {
+    long t = 0;
+    for (long i = 1; i <= n; i++) t += i * i;
+    return t;
+}
+double average(double a, double b) { return (a + b) / 2; }
+</textarea>
+<textarea class="code" data-lang="quill" data-file="main.ql">
+native source "stats.c"
+
+class Stats:
+    native static def sumSquares(n: int) -> int = "sum_squares(long) -> long"
+    native static def average(a: float, b: float) -> float = "average(double, double) -> double"
+
+class Main:
+    static def main():
+        print(Stats.sumSquares(10), Stats.average(3, 8))
+</textarea>
+<textarea class="code" data-lang="sh">
+$ quill run main.ql
+385 5.5
+</textarea>
+<p>Notice the Quill name (<code>sumSquares</code>) can differ from the C name (<code>sum_squares</code>). Wrap C names in Quill-style names so the rest of your program never knows C is involved.</p>
+<table>
+<tr><th>Directive</th><th>Means</th></tr>
+<tr><td><code>native link "z"</code></td><td>link <code>-lz</code></td></tr>
+<tr><td><code>native libdir "dir"</code></td><td>look for libraries in <code>dir</code> (<code>-L</code>)</td></tr>
+<tr><td><code>native include "dir"</code></td><td>look for headers in <code>dir</code> (<code>-I</code>)</td></tr>
+<tr><td><code>native source "x.c"</code></td><td>compile and link this file (<code>.cpp</code> uses the C++ compiler)</td></tr>
+<tr><td><code>native flag "-DX=1"</code></td><td>an extra compiler flag</td></tr>
+</table>
+
+<h2>Wrapping a library: quill wrap</h2>
+<p>Writing a declaration for every function of a real library is tedious and error-prone. <code>quill wrap</code> reads the C header and writes a Quill module. Here's a tiny vector library:</p>
+<textarea class="code" data-lang="c" data-file="vec.h">
+typedef struct Vec Vec;
+Vec *vec_new(double x, double y);
+double vec_length(const Vec *v);
+void vec_free(Vec *v);
+int vec_version(void);
+#define VEC_MAX 100
+</textarea>
+<textarea class="code" data-lang="sh">
+$ quill wrap vec.h --name Vec --source vec.c --link m --owns Vec=vec_free --yes
+wrote vec.ql
+  3 friendly method(s) on Vec, 1 raw only, 0 skipped, 1 constant(s)
+  handle class VecHandle: released with vec_free
+  raw only  vec_free: released automatically; call close() on the object instead
+use it:  bring vec   (see docs/native.md)
+</textarea>
+<p>The generated <code>vec.ql</code> has three layers:</p>
+<ul>
+<li><code>VecRaw</code>: every function exactly as C sees it, pointers as plain ints.</li>
+<li><code>VecHandle</code>: a class that holds a <code>Vec *</code> privately. Because of <code>--owns Vec=vec_free</code>, its <code>deinit</code> calls <code>vec_free</code>, so C objects are freed by reference counting like everything else.</li>
+<li><code>Vec</code>: friendly static methods that take and return <code>VecHandle</code>s, plus constants like <code>Vec.VEC_MAX()</code>.</li>
+</ul>
+<textarea class="code" data-lang="quill">
+bring vec
+
+class Main:
+    static def main():
+        v = Vec.vec_new(3, 4)
+        print(Vec.vec_length(v), Vec.VEC_MAX(), Vec.vec_version())
+        v = null                  # vec_free runs here, automatically
+</textarea>
+<p>Here's the handle class it generated. It's the same “wrap unsafe things in a safe class” pattern from lesson 28:</p>
+<textarea class="code" data-lang="quill">
+class VecHandle:
+    handle: int
+    owned: bool
+
+    def deinit(self):
+        self.close()
+
+    # release the native object now; safe to call twice
+    def close(self):
+        if self.owned and self.handle != 0:
+            VecRaw.vec_free(self.handle)
+        self.handle = 0
+        self.owned = false
+</textarea>
+<p>Real libraries work the same way. To use zlib:</p>
+<textarea class="code" data-lang="sh">
+quill wrap zlib.h --name Zlib --link z --strip ZEXTERN --strip ZEXPORT --yes
+</textarea>
+<p><code>quill wrap</code> also reads C++ headers: classes become Quill classes deleted when their last reference goes, and C++ exceptions are rethrown as Quill <code>Error</code>s.</p>
+
+<h2>The price of native code</h2>
+<p><code>quill wrap</code> won't run until you acknowledge its caveats, and they're worth taking seriously:</p>
+<ol>
+<li><strong>The compiler can't check C.</strong> Declare <code>long</code> where C has <code>int</code>, or pass a freed pointer, and the program crashes or silently corrupts memory, with no Quill error to explain it.</li>
+<li><strong>C memory isn't reference counted</strong> unless you say how to free it (<code>--owns</code>).</li>
+<li><strong>C has no exceptions.</strong> Checking error codes is your job.</li>
+<li><strong>Callbacks, structs passed by value, output parameters and variadic functions</strong> aren't wrapped automatically. They stay in the raw class.</li>
+<li><strong><code>--check</code> and <code>heap_live()</code> can't see inside C.</strong> Use <code>--sanitize address</code>.</li>
+<li><strong>It's platform specific.</strong> The library must be installed wherever you build.</li>
+<li><strong>Packages can't contain native code.</strong> <code>needs</code> refuses it, so a dependency can never sneak C into your program.</li>
+</ol>
+<p>Use <code>quill hood program.ql --only native</code> to see exactly how each argument and result is converted, and which libraries are linked.</p>
+
+<div class="quiz"><p>A C function is declared as <code>void fill(char *buf, size_t len)</code> and writes into <code>buf</code>. How does Quill handle that?</p>
+<button>It becomes a friendly method taking a <code>str</code></button><button data-correct>It's an output parameter: it stays in the raw class, and you pass memory (e.g. a <code>Buffer</code>)</button><button>Quill refuses to link the library</button>
+<p class="why">Quill strings are immutable, and C writing into memory is an output parameter. Use the raw method with a <code>Buffer</code> from <code>std.native</code>, or <code>Mem</code>.</p></div>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Guessing a C type. Read the header: <code>int</code> and <code>long</code> differ in size on Windows.</li>
+<li>Freeing a handle by hand and also letting <code>deinit</code> free it. Use <code>close()</code>, which is safe to call twice.</li>
+<li>Reaching for C for speed before measuring. Quill compiles through the same LLVM optimiser as C.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Bind C's <code>atoi</code> (<code>int atoi(const char *)</code>) and <code>toupper</code> (<code>int toupper(int)</code>) by hand, and use them.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill">
+class LibC:
+    native static def atoi(s: str) -> int = "atoi(cstr) -> int"
+    native static def toupper(c: int) -> int = "toupper(int) -> int"
+
+class Main:
+    static def main():
+        print(LibC.atoi("123") + 1)
+        print(LibC.toupper(97))       # 65
+</textarea></details></li>
+<li><p>Write a C file with <code>long gcd(long a, long b)</code> and call it from Quill with <code>native source</code>. Then check your answer against <code>Math.gcd</code> from <code>std.math</code>.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does the string after a <code>native</code> method describe?</summary><p>The C function's symbol, parameter types and return type.</p></details>
+<details><summary>What does <code>--owns Vec=vec_free</code> do?</summary><p>Makes the generated handle class call <code>vec_free</code> when its last reference goes away.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>native static def f(...) = "c_sym(ctypes) -&gt; ctype"</code> binds one C function.</li>
+<li><code>native source/link/libdir/include/flag</code> control the build, with no Makefile.</li>
+<li><code>quill wrap</code> generates raw, handle and friendly layers from a header.</li>
+<li>Native code is unchecked: wrap it in safe classes and test with sanitizers.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

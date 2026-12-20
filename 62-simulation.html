@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulations</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="62-simulation">
+<main><article>
+<h1>Simulations</h1>
+<p class="lede">A simulation is a program that imitates something: cells growing, a ball flying, customers queueing, a disease spreading. You describe simple rules, step time forward, and watch what emerges. Simulations answer questions that are too hard (or too expensive) to answer with maths or experiments, and they're fun to build.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Step a grid world forward with the Game of Life.</li>
+<li>Estimate answers with Monte Carlo methods.</li>
+<li>Simulate physics with time steps, and see why step size matters.</li>
+<li>Build a discrete-event simulation of a queue with a priority queue.</li>
+<li>Keep simulations reproducible with seeds.</li>
+</ul><p class="time">About 65 minutes.</p></section>
+
+<h2>Cellular automata: the Game of Life</h2>
+<p>A grid of cells, each alive or dead. Every step, all cells update at once: a live cell with 2 or 3 live neighbours survives; a dead cell with exactly 3 becomes alive; everything else dies or stays dead. From those rules come gliders that walk across the grid, oscillators, even working computers.</p>
+<p>The key detail: compute the whole next generation from the current one, into a <em>new</em> grid. Updating in place would let early cells' new values affect later cells in the same step.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Life:
+    w: int
+    h: int
+    cells: Array[bool]
+    def init(self, w: int, h: int):
+        self.w = w
+        self.h = h
+        self.cells = new Array[bool](w * h)
+
+    def alive(self, x: int, y: int) -> bool:
+        x = (x + self.w) % self.w             # wrap around the edges
+        y = (y + self.h) % self.h
+        return self.cells[y * self.w + x]
+
+    def set(self, x: int, y: int):
+        self.cells[y * self.w + x] = true
+
+    def step(self) -> Life:
+        nxt = new Life(self.w, self.h)
+        for y in range(self.h):
+            for x in range(self.w):
+                n = 0
+                for dy in range(-1, 2):
+                    for dx in range(-1, 2):
+                        if (dx != 0 or dy != 0) and self.alive(x + dx, y + dy):
+                            n += 1
+                if n == 3 or (n == 2 and self.alive(x, y)):
+                    nxt.set(x, y)
+        return nxt
+
+    def show(self) -> str:
+        rows = new List[str]()
+        for y in range(self.h):
+            r = ""
+            for x in range(self.w):
+                if self.alive(x, y):
+                    r += "#"
+                else:
+                    r += "."
+            rows.add(r)
+        return "\n".join(rows)
+
+class Main:
+    static def main():
+        g = new Life(10, 6)
+        g.set(1, 0)                            # a glider
+        g.set(2, 1)
+        g.set(0, 2)
+        g.set(1, 2)
+        g.set(2, 2)
+        for gen in range(5):
+            if gen % 4 == 0:
+                print("generation", gen)
+                print(g.show())
+            g = g.step()
+</textarea>
+<p>After 4 generations the glider has the same shape, moved one cell diagonally. Nothing in the rules mentions movement; it <em>emerges</em>.</p>
+
+<h2>Monte Carlo: answers from randomness</h2>
+<p>Throw random darts at a square with a circle inside. The fraction that land inside the circle is about π/4. More darts, better estimate. This trick, estimating with random samples, is called <dfn>Monte Carlo</dfn>, and it works for problems with no neat formula.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.random
+
+class Main:
+    static def main():
+        r = new Random(7)
+        inside = 0
+        total = 0
+        for target in [100, 1000, 10000, 100000]:
+            while total < target:
+                x = r.nextFloat()
+                y = r.nextFloat()
+                if x * x + y * y < 1.0:
+                    inside += 1
+                total += 1
+            print(str(total).padLeft(7, " "), "darts: pi is about", 4.0 * inside / total)
+</textarea>
+<p>The error shrinks slowly: roughly with the square root of the number of samples, so 100× more darts gives one more correct digit. Monte Carlo is for when an approximate answer is fine and an exact one is hard.</p>
+<p>A more useful question: in a room of n people, how likely is it that two share a birthday?</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.random
+
+class Main:
+    static def shared(r: Random, people: int) -> bool:
+        seen = new Array[bool](365)
+        for i in range(people):
+            d = r.nextInt(365)
+            if seen[d]:
+                return true
+            seen[d] = true
+        return false
+
+    static def main():
+        r = new Random(2026)
+        trials = 4000
+        for n in [10, 23, 30, 50]:
+            hits = 0
+            for t in range(trials):
+                if Main.shared(r, n):
+                    hits += 1
+            print(str(n).padLeft(2, " "), "people:", (100 * hits / trials), "% chance of a shared birthday")
+</textarea>
+<p>With 23 people it's about even odds, a result that surprises nearly everyone. The simulation is ten lines; the exact maths is harder.</p>
+
+<div class="quiz"><p>Why seed the random generator in a simulation?</p>
+<button>Seeded generators are more random</button><button data-correct>So a run can be repeated exactly, to debug it or check a result</button><button>It's required by <code>Random</code></button>
+<p class="why">Same seed, same sequence. Change the seed to see a different run; keep it fixed to reproduce one.</p></div>
+
+<h2>Physics with time steps</h2>
+<p>To simulate motion, keep position and velocity, and repeatedly advance time by a small step <code>dt</code>: velocity changes by acceleration × dt, position by velocity × dt. This is <dfn>Euler integration</dfn>, the heart of most game physics.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Ball:
+    x: float
+    y: float
+    vx: float
+    vy: float
+
+class Main:
+    static def flight(dt: float) -> Ball:      # returns the ball where it lands
+        b = new Ball()
+        b.vx = 17.0                             # metres per second
+        b.vy = 21.0
+        t = 0.0
+        while b.y >= 0.0:
+            b.vy -= 9.81 * dt                   # gravity changes velocity
+            b.x += b.vx * dt                    # velocity changes position
+            b.y += b.vy * dt
+            t += dt
+        return b
+
+    static def main():
+        exact = 2.0 * 17.0 * 21.0 / 9.81
+        print("exact range:", exact, "m")
+        for dt in [0.5, 0.1, 0.01, 0.001]:
+            b = Main.flight(dt)
+            print("dt", str(dt).padRight(6, " "), "range", b.x, " error", b.x - exact)
+</textarea>
+<p>Smaller steps are more accurate but cost more work. Big steps cause visible errors, and in games, objects passing through walls between frames. Real engines use smarter integrators and fixed time steps.</p>
+
+<h3>Bouncing and energy</h3>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        y = 10.0
+        vy = 0.0
+        dt = 0.01
+        bounces = 0
+        line = ""
+        t = 0
+        while bounces < 5:
+            vy -= 9.81 * dt
+            y += vy * dt
+            if y < 0.0:
+                y = 0.0
+                vy = -vy * 0.8                  # lose 20% of speed each bounce
+                bounces += 1
+                line += "bounce " + str(bounces) + " at t=" + str(t * 0.01) + "s; "
+            t += 1
+        print(line)
+        print("top speed after 5 bounces:", vy, "m/s")
+</textarea>
+
+<h2>Discrete-event simulation: a coffee shop</h2>
+<p>Stepping time in tiny increments wastes effort when nothing happens most of the time. A <dfn>discrete-event</dfn> simulation jumps straight from one event to the next: “customer arrives at 3.2 minutes”, “barista finishes at 4.7 minutes”. Events wait in a priority queue ordered by time (lesson 41). Processing one event can schedule more.</p>
+<p>Question: customers arrive about once a minute and each drink takes 1 to 3 minutes. How long do people wait with one barista? With two?</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.random
+
+class Event:
+    time: int                 # in seconds
+    kind: str                 # "arrive" or "done"
+    def init(self, time: int, kind: str):
+        self.time = time
+        self.kind = kind
+
+class EventQueue:             # min-heap by time
+    a: List[Event]
+    def init(self):
+        self.a = new List[Event]()
+    def push(self, e: Event):
+        self.a.add(e)
+        i = self.a.size() - 1
+        while i > 0 and self.a[(i - 1) / 2].time > self.a[i].time:
+            p = (i - 1) / 2
+            t = self.a[p]
+            self.a[p] = self.a[i]
+            self.a[i] = t
+            i = p
+    def pop(self) -> Event:
+        top = self.a[0]
+        last = self.a.pop()
+        if not self.a.isEmpty():
+            self.a[0] = last
+            i = 0
+            while true:
+                s = i
+                for c in [2 * i + 1, 2 * i + 2]:
+                    if c < self.a.size() and self.a[c].time < self.a[s].time:
+                        s = c
+                if s == i:
+                    break
+                t = self.a[s]
+                self.a[s] = self.a[i]
+                self.a[i] = t
+                i = s
+        return top
+    def isEmpty(self) -> bool:
+        return self.a.isEmpty()
+
+class Shop:
+    static def run(baristas: int, seed: int) -> str:
+        r = new Random(seed)
+        q = new EventQueue()
+        waiting = new List[int]()        # arrival times of people in line
+        free = baristas
+        served = 0
+        totalWait = 0
+        longest = 0
+        maxLine = 0
+        t = 0
+        for i in range(200):             # 200 customers, ~60s apart on average
+            t += r.between(10, 110)
+            q.push(new Event(t, "arrive"))
+        while not q.isEmpty():
+            e = q.pop()
+            if e.kind == "arrive":
+                waiting.add(e.time)
+            else:
+                free += 1
+            while free > 0 and not waiting.isEmpty():
+                arrived = waiting.removeAt(0)
+                wait = e.time - arrived
+                totalWait += wait
+                longest = longest.max(wait)
+                served += 1
+                free -= 1
+                q.push(new Event(e.time + r.between(60, 180), "done"))
+            maxLine = maxLine.max(waiting.size())
+        return str(baristas) + " barista(s): average wait " + str(totalWait / served) + "s, longest " + str(longest) + "s, longest line " + str(maxLine)
+
+class Main:
+    static def main():
+        print(Shop.run(1, 42))
+        print(Shop.run(2, 42))
+        print(Shop.run(3, 42))
+</textarea>
+<p>With one barista, drinks take 2 minutes on average but customers come every minute, so the line grows without limit: waits become enormous. Two baristas keep up, with occasional queues of several minutes when customers bunch together; a third almost eliminates waiting, but would stand idle most of the time. Simulations like this decide staffing, server counts and traffic-light timings.</p>
+
+<div class="callout"><span class="label">Model, then trust carefully</span><p>A simulation is only as good as its rules. Real customers don't arrive uniformly, and some leave when the line is long. Start simple, check the model against reality where you can, and be honest about what it leaves out.</p></div>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Updating a grid in place when every cell should see the old generation.</li>
+<li>Using an unseeded or time-seeded generator, then being unable to reproduce a strange run.</li>
+<li>Time steps so large the simulation becomes unstable or objects tunnel through walls.</li>
+<li>Drawing conclusions from one run. Average many runs with different seeds.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add a “blinker” (three cells in a row) to the Life grid and confirm it alternates between horizontal and vertical.</p></li>
+<li><p>Run the coffee shop with 10 different seeds per barista count and print the average of the average waits.</p></li>
+<li><p>Simulate a random walk: start at 0, step +1 or -1 at random. Over 1000 walks of 100 steps, what's the average distance from the start? (It's about √(2n/π) ≈ 8.)</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring std.random
+
+class Main:
+    static def main():
+        r = new Random(5)
+        total = 0
+        for w in range(1000):
+            pos = 0
+            for s in range(100):
+                if r.nextBool():
+                    pos += 1
+                else:
+                    pos -= 1
+            total += pos.abs()
+        print("average distance:", total / 1000.0)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why does Life build a new grid each step?</summary><p>All cells must update based on the same previous generation.</p></details>
+<details><summary>What's the trade-off in choosing <code>dt</code>?</summary><p>Smaller is more accurate but needs more steps.</p></details>
+<details><summary>What does a discrete-event simulation skip?</summary><p>The time between events: it jumps straight to the next one from a priority queue.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Cellular automata: simple local rules, double-buffered updates, emergent behaviour.</li>
+<li>Monte Carlo: estimate with random samples; accuracy grows with √n.</li>
+<li>Time-step physics: velocity and position updated each dt.</li>
+<li>Discrete events: a time-ordered queue of things that happen.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

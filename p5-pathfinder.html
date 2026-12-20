@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project: a maze pathfinder</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="p5-pathfinder">
+<main><article>
+<h1>Project: a maze pathfinder</h1>
+<p class="lede">You'll build a program that generates random mazes, solves them three different ways (BFS, Dijkstra over rough terrain, and A*), draws the route in colour, and compares how much work each algorithm did. It's the data structures and algorithms parts in one program.</p>
+
+<section class="goals"><h2>In this project you will</h2><ul>
+<li>Represent a grid world and its neighbours cleanly.</li>
+<li>Generate a perfect maze with a randomised depth-first search.</li>
+<li>Find shortest paths with BFS, then weighted paths with Dijkstra, then A*.</li>
+<li>Reconstruct and draw the route, and measure each algorithm's effort.</li>
+</ul><p class="time">About 2 hours.</p></section>
+
+<h2>Step 1: the grid</h2>
+<p>The maze is a grid of characters: <code>#</code> walls, <code>.</code> floor, <code>~</code> swamp (slow to cross), <code>S</code> start and <code>G</code> goal. A <code>Grid</code> class hides the details: cells are numbered <code>y * width + x</code>, and <code>neighbours</code> returns the open cells next to one.</p>
+<textarea class="code" data-lang="quill" data-module="grid.ql">
+class Grid:
+    w: int
+    h: int
+    cells: Array[int]          # the character code of each cell
+    start: int
+    goal: int
+
+    def init(self, w: int, h: int):
+        self.w = w
+        self.h = h
+        self.cells = new Array[int](w * h)
+        for i in range(w * h):
+            self.cells[i] = 35                    # '#'
+
+    static def parse(rows: List[str]) -> Grid:
+        g = new Grid(rows[0].length(), rows.size())
+        for y in range(g.h):
+            for x in range(g.w):
+                c = rows[y].byteAt(x)
+                i = y * g.w + x
+                if c == 83:                       # 'S'
+                    g.start = i
+                    c = 46
+                elif c == 71:                     # 'G'
+                    g.goal = i
+                    c = 46
+                g.cells[i] = c
+        return g
+
+    def isOpen(self, i: int) -> bool:
+        return self.cells[i] != 35
+
+    def cost(self, i: int) -> int:
+        if self.cells[i] == 126:                  # '~' swamp
+            return 5
+        return 1
+
+    def neighbours(self, i: int) -> List[int]:
+        out = new List[int]()
+        x = i % self.w
+        y = i / self.w
+        if x + 1 < self.w and self.isOpen(i + 1):
+            out.add(i + 1)
+        if x > 0 and self.isOpen(i - 1):
+            out.add(i - 1)
+        if y + 1 < self.h and self.isOpen(i + self.w):
+            out.add(i + self.w)
+        if y > 0 and self.isOpen(i - self.w):
+            out.add(i - self.w)
+        return out
+
+    def manhattan(self, a: int, b: int) -> int:
+        return (a % self.w - b % self.w).abs() + (a / self.w - b / self.w).abs()
+
+    def render(self, path: Set[int], seen: Set[int]) -> str:
+        lines = new List[str]()
+        for y in range(self.h):
+            row = new List[str]()
+            for x in range(self.w):
+                i = y * self.w + x
+                if i == self.start:
+                    row.add("S")
+                elif i == self.goal:
+                    row.add("G")
+                elif path.has(i):
+                    row.add("*")
+                elif self.cells[i] == 35:
+                    row.add("#")
+                elif self.cells[i] == 126:
+                    row.add("~")
+                elif seen.has(i):
+                    row.add(",")
+                else:
+                    row.add(" ")
+            lines.add("".join(row))
+        return "\n".join(lines)
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring grid
+
+class Main:
+    static def main():
+        g = Grid.parse(["#########",
+                        "#S..#...#",
+                        "#.#.#.#.#",
+                        "#.#...#G#",
+                        "#########"])
+        print("size", g.w, "x", g.h, " start", g.start, " goal", g.goal)
+        n = g.neighbours(g.start)
+        print("open neighbours of start:", n.size())
+        empty: Set[int] = {}
+        print(g.render(empty, empty))
+</textarea>
+
+<h2>Step 2: solving with BFS</h2>
+<p>BFS from lesson 42 finds the fewest steps. We record each cell's parent to rebuild the path, and the set of cells we looked at to show how much work was done (drawn as commas).</p>
+<textarea class="code" data-lang="quill" data-module="solvers.ql">
+bring grid
+
+class Result:
+    path: Set[int]
+    seen: Set[int]
+    length: int
+    cost: int
+    def init(self):
+        self.path = new Set[int]()
+        self.seen = new Set[int]()
+
+    static def build(g: Grid, parent: Map[int, int], r: Result) -> Result:
+        if not parent.has(g.goal):
+            r.length = -1
+            return r
+        cur = g.goal
+        while cur != g.start:
+            r.path.add(cur)
+            r.cost += g.cost(cur)
+            r.length += 1
+            cur = parent[cur]
+        r.path.remove(g.goal)
+        return r
+
+class Heap:                          # min-heap of priority * 1000000 + cell
+    a: List[int]
+    def init(self):
+        self.a = new List[int]()
+    def push(self, x: int):
+        self.a.add(x)
+        i = self.a.size() - 1
+        while i > 0 and self.a[(i - 1) / 2] > self.a[i]:
+            p = (i - 1) / 2
+            t = self.a[p]
+            self.a[p] = self.a[i]
+            self.a[i] = t
+            i = p
+    def pop(self) -> int:
+        top = self.a[0]
+        last = self.a.pop()
+        if not self.a.isEmpty():
+            self.a[0] = last
+            i = 0
+            while true:
+                s = i
+                l = 2 * i + 1
+                if l < self.a.size() and self.a[l] < self.a[s]:
+                    s = l
+                if l + 1 < self.a.size() and self.a[l + 1] < self.a[s]:
+                    s = l + 1
+                if s == i:
+                    break
+                t = self.a[s]
+                self.a[s] = self.a[i]
+                self.a[i] = t
+                i = s
+        return top
+    def isEmpty(self) -> bool:
+        return self.a.isEmpty()
+
+class Solvers:
+    static def bfs(g: Grid) -> Result:
+        r = new Result()
+        parent = new Map[int, int]()
+        parent[g.start] = g.start
+        q = [g.start]
+        head = 0
+        while head < q.size():
+            cur = q[head]
+            head += 1
+            r.seen.add(cur)
+            if cur == g.goal:
+                break
+            for n in g.neighbours(cur):
+                if not parent.has(n):
+                    parent[n] = cur
+                    q.add(n)
+        return Result.build(g, parent, r)
+
+    # Dijkstra when useHeuristic is false, A* when it is true
+    static def weighted(g: Grid, useHeuristic: bool) -> Result:
+        r = new Result()
+        parent = new Map[int, int]()
+        dist = new Map[int, int]()
+        dist[g.start] = 0
+        parent[g.start] = g.start
+        pq = new Heap()
+        pq.push(g.start)
+        while not pq.isEmpty():
+            cur = pq.pop() % 1000000
+            if r.seen.has(cur):
+                continue
+            r.seen.add(cur)
+            if cur == g.goal:
+                break
+            for n in g.neighbours(cur):
+                nd = dist[cur] + g.cost(n)
+                if not dist.has(n) or nd < dist[n]:
+                    dist[n] = nd
+                    parent[n] = cur
+                    pri = nd
+                    if useHeuristic:
+                        pri += g.manhattan(n, g.goal)
+                    pq.push(pri * 1000000 + n)
+        return Result.build(g, parent, r)
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring grid
+bring solvers
+
+class Main:
+    static def main():
+        g = Grid.parse(["###############",
+                        "#S....#.......#",
+                        "#.###.#.#####.#",
+                        "#.#...#.....#.#",
+                        "#.#.#######.#.#",
+                        "#...........#G#",
+                        "###############"])
+        r = Solvers.bfs(g)
+        print(g.render(r.path, r.seen))
+        print("steps:", r.length, " cells examined:", r.seen.size())
+</textarea>
+
+<h2>Step 3: generating mazes</h2>
+<p>A <dfn>randomised depth-first search</dfn> carves a perfect maze: start at a cell, pick a random unvisited neighbour two squares away, knock down the wall between, move there, and repeat. When stuck, backtrack (pop the stack). It makes long, winding corridors. Cells sit at odd coordinates, with walls between them.</p>
+<textarea class="code" data-lang="quill" data-module="maze.ql">
+bring grid
+bring std.random
+
+class MazeGen:
+    static def carve(w: int, h: int, seed: int, swampChance: int) -> Grid:
+        g = new Grid(w, h)                # all walls to begin with
+        r = new Random(seed)
+        start = 1 * w + 1
+        g.cells[start] = 46
+        stack = [start]
+        dx = [2, -2, 0, 0]
+        dy = [0, 0, 2, -2]
+        while not stack.isEmpty():
+            cur = stack[stack.size() - 1]
+            x = cur % w
+            y = cur / w
+            options = new List[int]()
+            for k in range(4):
+                nx = x + dx[k]
+                ny = y + dy[k]
+                if nx > 0 and ny > 0 and nx < w - 1 and ny < h - 1 and g.cells[ny * w + nx] == 35:
+                    options.add(k)
+            if options.isEmpty():
+                stack.pop()                   # dead end: backtrack
+                continue
+            k = options[r.index(options.size())]
+            g.cells[(y + dy[k] / 2) * w + x + dx[k] / 2] = 46     # the wall between
+            nxt = (y + dy[k]) * w + x + dx[k]
+            g.cells[nxt] = 46
+            stack.add(nxt)
+        for i in range(w * h):                # knock out a few extra walls: more than one route
+            x = i % w
+            y = i / w
+            if g.cells[i] == 35 and x > 0 and y > 0 and x < w - 1 and y < h - 1 and r.nextInt(100) < 8:
+                g.cells[i] = 46
+        for i in range(w * h):                # sprinkle swamp
+            if g.cells[i] == 46 and r.nextInt(100) < swampChance:
+                g.cells[i] = 126
+        g.start = start
+        g.goal = (h - 2) * w + (w - 2)
+        g.cells[g.start] = 46
+        g.cells[g.goal] = 46
+        return g
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring grid
+bring maze
+
+class Main:
+    static def main():
+        g = MazeGen.carve(31, 13, 2024, 0)
+        empty: Set[int] = {}
+        print(g.render(empty, empty))
+</textarea>
+<p>Change the seed for a new maze. Because <code>Random</code> is seeded, the same seed always gives the same maze, which makes bugs reproducible.</p>
+
+<h2>Step 4: three solvers, side by side</h2>
+<p>Now with swamp. BFS ignores terrain, so it happily wades through swamp: fewest steps, but slow going. Dijkstra minimises total cost, walking round the swamp where that's cheaper. A* finds an equally cheap route while examining fewer cells, because Manhattan distance never overestimates (every step costs at least 1).</p>
+<textarea class="code" data-lang="quill" data-run>
+bring std.console
+bring grid
+bring maze
+bring solvers
+
+class Main:
+    static def paint(s: str) -> str:
+        out = new List[str]()
+        for i in range(s.length()):
+            c = s.charAt(i)
+            if c == "*":
+                out.add(Console.paint("*", Console.yellow()))
+            elif c == "~":
+                out.add(Console.paint("~", Console.green()))
+            elif c == ",":
+                out.add(Console.dim(","))
+            elif c == "S" or c == "G":
+                out.add(Console.bold(Console.paint(c, Console.red())))
+            else:
+                out.add(c)
+        return "".join(out)
+
+    static def report(name: str, g: Grid, r: Result):
+        print(Console.bold(name))
+        print(Main.paint(g.render(r.path, r.seen)))
+        print("steps", r.length, " cost", r.cost, " cells examined", r.seen.size())
+        print()
+
+    static def main():
+        Console.init()
+        g = MazeGen.carve(31, 13, 7, 18)
+        Main.report("BFS (fewest steps, ignores swamp)", g, Solvers.bfs(g))
+        Main.report("Dijkstra (cheapest)", g, Solvers.weighted(g, false))
+        Main.report("A* (cheapest, aimed at the goal)", g, Solvers.weighted(g, true))
+</textarea>
+
+<h2>How it fits together</h2>
+<ul>
+<li><strong>Grid</strong> owns the world: what's open, what things cost, who neighbours whom, and drawing. Solvers never touch characters directly.</li>
+<li><strong>Solvers</strong> share one <code>Result</code> type and one path-rebuilding function. Dijkstra and A* are the same code; the heuristic is the only difference.</li>
+<li><strong>MazeGen</strong> uses an explicit stack, so it can't overflow the call stack however big the maze.</li>
+<li>Measuring <code>seen.size()</code> turns “A* is faster” from a claim into a number.</li>
+</ul>
+
+<section class="exercises"><h2>Extensions</h2><ol>
+<li><p>Allow diagonal moves (8 neighbours). Which heuristic is admissible now? (Hint: <code>max(|dx|, |dy|)</code>.)</p></li>
+<li><p>Add a greedy best-first search (priority = heuristic only). Is it faster than A*? Is its path always the cheapest?</p></li>
+<li><p>Generate mazes with union-find (lesson 43) instead of DFS, and compare how they look and how long their solutions are.</p></li>
+<li><p>Animate the search: print the grid after every 20 cells examined, using <code>Console.moveTo</code> and <code>Console.sleep</code> (run it in your terminal).</p></li>
+<li><p>Read a maze from input (lines of <code>#</code>, <code>.</code>, <code>~</code>, <code>S</code>, <code>G</code>) and solve it.</p></li>
+</ol>
+<details><summary>Show an answer for extension 2</summary>
+<p>Change the priority to just <code>g.manhattan(n, g.goal)</code>. Greedy search usually examines even fewer cells, but it can be fooled into long detours and expensive swamps: it ignores the cost so far, so its path is not guaranteed to be cheapest.</p></details>
+</section>
+
+<section class="recap"><h2>What you practised</h2><ul>
+<li>Grid worlds as graphs with computed neighbours.</li>
+<li>Maze generation with a randomised DFS and an explicit stack.</li>
+<li>BFS, Dijkstra and A*, with parent maps to rebuild routes.</li>
+<li>Comparing algorithms by measuring their work.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

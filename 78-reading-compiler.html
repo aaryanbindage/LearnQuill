@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading the Quill compiler's source</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="78-reading-compiler">
+<main><article>
+<h1>Reading the Quill compiler's source</h1>
+<p class="lede">You've used Quill for 77 lessons and built your own language in lessons 66–70. Now open the real thing. The whole compiler is one Python file of about 4,600 lines, and you already know every idea in it. This lesson is a guided tour, then a real change: you'll add two new statements, <code>unless</code> and <code>until</code>, to the language.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Find your way around a large, unfamiliar codebase.</li>
+<li>Map <code>quill.py</code>'s sections to the lexer, parser and code generator you wrote yourself.</li>
+<li>See how the compiler turns some constructs into simpler ones (<dfn>desugaring</dfn>).</li>
+<li>Add a language feature end to end, with tests.</li>
+<li>Think about compatibility when a language changes.</li>
+</ul><p class="time">About 75 minutes, plus time exploring.</p></section>
+
+<h2>How to read a big codebase</h2>
+<ol>
+<li><strong>Start from the docs</strong>, not line 1. Quill has <code>docs/internals.md</code>; most serious projects have something similar.</li>
+<li><strong>Find the skeleton</strong>: the major sections and how data flows between them.</li>
+<li><strong>Follow one thing all the way through</strong>: pick a small program and trace it from text to machine code.</li>
+<li><strong>Use the tools</strong>: search (<code>grep -n</code>), the project's own debug output (<code>quill emit</code>, <code>quill hood</code>), and print statements in a copy.</li>
+<li><strong>Read the tests</strong>: they show what the code is supposed to do, with examples.</li>
+</ol>
+
+<h2>The map</h2>
+<textarea class="code" data-lang="sh">
+git clone https://github.com/aaryanbindage/Quill.git quill-src && cd quill-src
+grep -n "^# ──" quill.py
+#   32: Lexer
+#  145: AST
+#  240: Parser
+#  708: Code generation     ← PRELUDE (List, Map, Set, Thread… written in Quill), Module, FuncGen
+# 3737: Driver              ← loading modules, calling clang, --check, --sanitize
+# 4146: targets: bare metal and cross compiling
+</textarea>
+<p>Line numbers drift as the compiler changes; search for the section markers rather than trusting the numbers. Around <code>quill.py</code> sit <code>quillpkg.py</code> (packages, lesson 31), <code>quillhood.py</code> (<code>quill hood</code>, lesson 29), <code>quillwrap.py</code> (C bindings, lesson 33), <code>quillweb.py</code> (lessons 71–73), <code>std/</code> (the standard library, in Quill), and <code>tests/</code>.</p>
+
+<h3>The lexer: one regular expression</h3>
+<p>Your lesson 66 lexer looped over characters. Quill's uses a single regular expression with a named group per token kind:</p>
+<textarea class="code" data-lang="text">
+TOKEN_RE = re.compile(r'''
+    (?P&lt;WS&gt;[ \t]+) |
+    (?P&lt;COMMENT&gt;\#[^\n]*) |
+    (?P&lt;RADIX&gt;0[xX][0-9a-fA-F_]+|0[bB][01_]+) |
+    (?P&lt;FLOAT&gt;\d+\.\d+) |
+    (?P&lt;INT&gt;\d+) |
+    (?P&lt;STR&gt;"(?:[^"\\\n]|\\.)*") |
+    (?P&lt;NAME&gt;[A-Za-z_]\w*) |
+    (?P&lt;OP&gt;-&gt;|==|!=|&gt;&gt;&gt;=|&lt;&lt;=|&gt;&gt;=|&gt;&gt;&gt;|&lt;&lt;|&gt;&gt;|&lt;=|&gt;=|\+=|-=|...|[-+*/%&lt;&gt;=&amp;|^~(),.:{}\[\]])
+''', re.X)
+</textarea>
+<p>Alternatives are tried <em>in order</em>, and the first that matches wins. That's why <code>FLOAT</code> comes before <code>INT</code> (or <code>3.14</code> would lex as <code>3</code>, <code>.</code>, <code>14</code>), and why <code>&gt;&gt;&gt;=</code> is listed before <code>&gt;&gt;</code> and <code>&gt;</code>: longest operators first. It also explains a gotcha from earlier lessons: there's no <code>1e6</code> literal because no rule matches it. A <code>NAME</code> whose text is in the <code>KEYWORDS</code> set becomes a <code>KW</code> token instead. Then a second pass turns indentation changes into <code>INDENT</code> and <code>DEDENT</code> tokens, exactly as in lesson 66.</p>
+<p>You can see the ordering rule in action with a tiny Quill imitation:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Lex:                                  # try token rules in a given order; first match wins
+    static def digits(s: str, at: int) -> int:
+        n = 0
+        while at + n < s.length() and s.charAt(at + n) >= "0" and s.charAt(at + n) <= "9":
+            n += 1
+        return n
+
+    static def matchFloat(s: str, at: int) -> int:     # \d+\.\d+
+        a = Lex.digits(s, at)
+        if a == 0 or at + a >= s.length() or s.charAt(at + a) != ".":
+            return 0
+        b = Lex.digits(s, at + a + 1)
+        if b == 0:
+            return 0
+        return a + 1 + b
+
+    static def run(s: str, floatFirst: bool) -> str:
+        out = new List[str]()
+        at = 0
+        while at < s.length():
+            if s.charAt(at) == " ":
+                at += 1
+                continue
+            n = 0
+            kind = ""
+            if floatFirst:
+                n = Lex.matchFloat(s, at)
+                kind = "FLOAT"
+            if n == 0:
+                n = Lex.digits(s, at)
+                kind = "INT"
+            if n == 0 and not floatFirst:
+                n = Lex.matchFloat(s, at)
+                kind = "FLOAT"
+            if n == 0:
+                n = 1
+                kind = "OP"
+            out.add(kind + "(" + s.substring(at, at + n) + ")")
+            at += n
+        return " ".join(out)
+
+class Main:
+    static def main():
+        print("FLOAT first:", Lex.run("x = 3.14 * 2", true))
+        print("INT first:  ", Lex.run("x = 3.14 * 2", false))
+</textarea>
+<p>(This imitation has no <code>NAME</code> rule, so <code>x</code> comes out as an operator; it only models the number rules.)</p>
+
+<h3>The AST: dataclasses</h3>
+<p>Each node is a small Python dataclass: <code>class While(N): cond: N; body: list</code>, <code>class Binary(N): op: str; l: N; r: N</code>, and so on, the same shapes as your lesson 67 nodes. A few are marked <em>internal</em>: <code>Block</code>, <code>LenOf</code> and <code>RawVal</code> never come from source text. The parser creates them while desugaring.</p>
+
+<h3>The parser: recursive descent, and desugaring</h3>
+<p><code>class Parser</code> has one method per grammar rule, like yours. Its most instructive trick is that several statements have no node of their own. A for-each loop is rewritten into a counting loop over a hidden variable:</p>
+<textarea class="code" data-lang="text">
+for x in xs:            becomes      Block([
+    body                                 $it = xs
+                                         for $i in range(LenOf($it)):
+                                             x = $it[$i]
+                                             body ])
+</textarea>
+<p>The code generator never sees “for each”; it only knows counting loops, assignment and indexing. That's desugaring: supporting a convenient feature by translating it into features that already exist. The two loops below are what you write and roughly what the compiler builds:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        names = ["Ada", "Grace", "Linus"]
+
+        out = new List[str]()
+        for name in names:                     # what you write
+            out.add(name.upper())
+        print(", ".join(out))
+
+        out2 = new List[str]()
+        it = names                             # what the parser builds (with hidden names)
+        for i in range(it.size()):
+            name = it[i]
+            out2.add(name.upper())
+        print(", ".join(out2))
+</textarea>
+<p>Because the list is evaluated once into <code>$it</code>, the loop's length is fixed when it starts, and the hidden variable's <code>Block</code> scope releases the reference as soon as the loop ends. Both behaviours you may have noticed in earlier lessons come straight from this rewrite.</p>
+
+<div class="quiz"><p>The parser turns <code>for x in xs</code> into a counting loop. Which part of the compiler needed changing to support for-each?</p>
+<button>Lexer, parser and code generator</button><button data-correct>Only the parser (plus the <code>in</code> keyword in the lexer)</button><button>Only the code generator</button>
+<p class="why">Desugaring keeps the back end small: new surface syntax, no new code generation.</p></div>
+
+<h3>Code generation: <code>Module</code> and <code>FuncGen</code></h3>
+<p><code>Module</code> builds the class table: parents, fields, vtables and generic instantiation (lesson 29, plus <code>docs/internals.md</code>). <code>FuncGen</code> generates one LLVM function per method. Dispatch is by node class name, like the visitor in your lesson 68 interpreter:</p>
+<textarea class="code" data-lang="text">
+def expr(self, e):
+    return getattr(self, "e_" + type(e).__name__)(e)      # Binary → e_Binary, Call → e_Call ...
+
+def s_While(self, s):
+    c_l, b_l, e_l = self.label("while.cond"), self.label("while.body"), self.label("while.end")
+    self.br(c_l); self.place(c_l)
+    self.condbr(self.cond(s.cond), b_l, e_l)
+    self.place(b_l)
+    self.loops.append((c_l, e_l, len(self.scopes), len(self.tries))); self.block(s.body); self.loops.pop()
+    self.br(c_l); self.place(e_l)
+</textarea>
+<p>Read <code>s_While</code> next to your lesson 70 bytecode compiler: a label for the condition, a conditional jump, the body, a jump back. <code>self.loops</code> records where <code>break</code> and <code>continue</code> go, and how many scopes and <code>try</code> blocks they leave, so they can release variables on the way out.</p>
+<p>Here's the real IR for this method, from <code>quill emit</code>, trimmed:</p>
+<textarea class="code" data-lang="quill">
+class Counter:
+    n: int
+    def bump(self, by: int) -> int:
+        while self.n < 10:
+            self.n += by
+        return self.n
+</textarea>
+<textarea class="code" data-lang="text">
+define i64 @"Counter.bump"(ptr %p.self, i64 %p.by) {
+entry:
+  %self.1 = alloca ptr                        ; every local gets a stack slot
+  %by.2 = alloca i64
+  store ptr %p.self, ptr %self.1
+  call void @quill_retain(ptr %p.self)        ; parameters own a reference
+  store i64 %p.by, ptr %by.2
+  br label %while.cond.3
+while.cond.3:
+  %t6 = load ptr, ptr %self.1
+  %t7 = icmp ne ptr %t6, null                 ; null check before reading self.n
+  br i1 %t7, label %chk.ok.8, label %chk.bad.9
+chk.ok.8:
+  %t12 = getelementptr %"Counter", ptr %t6, i32 0, i32 1    ; field 1 (field 0 is the vtable)
+  %t13 = load i64, ptr %t12
+  %t14 = icmp slt i64 %t13, 10
+  br i1 %t14, label %while.body.4, label %while.end.5
+  ...
+while.end.5:
+  ...
+  call void @quill_release_obj(ptr %t34)      ; release self on the way out
+  ret i64 %t33
+}
+</textarea>
+<p>Reading generated code is a fast way to spot opportunities. Here, <code>self</code> is null-checked three times per loop iteration, although it can never be null inside a method. At <code>-O2</code>, LLVM notices that <code>self</code> doesn't change, hoists the check out of the loop and keeps the field in a register; the optimised loop is just an add and a compare. So the redundant checks cost nothing in an optimised build, but they still make <code>-O0</code> builds slower and give LLVM more IR to work through. Not emitting the check for <code>self</code> at all would be a small, real improvement (exercise 3), and checking the optimised output before “fixing” something is lesson 75's rule again: measure first.</p>
+
+<h3>The prelude: Quill written in Quill</h3>
+<p>Search for <code>class List[T]:</code> in <code>quill.py</code>. <code>List</code>, <code>Map</code>, <code>Set</code>, <code>Thread</code>, <code>Mutex</code> and <code>Error</code> are Quill source in a string, compiled with every program; the string methods live in <code>std/primitives.ql</code>. That's why their behaviour is so easy to check: when lesson 75 needed to know why <code>join</code> was slow, the answer was twelve lines of Quill.</p>
+
+<h2>A real change: <code>unless</code> and <code>until</code></h2>
+<p>We'll add two statements to the language:</p>
+<textarea class="code" data-lang="text">
+unless c:          means      if not c:
+    body                          body
+
+until c:           means      while not c:
+    body                          body
+</textarea>
+<p>Both are pure desugaring, so following the internals guide's “Adding a language feature” checklist, they need a lexer change and a parser change, and nothing in code generation. Work in your own clone, on a branch.</p>
+<p><strong>1. Keywords</strong>, in the lexer:</p>
+<textarea class="code" data-lang="text" data-file="quill.py">
+ KEYWORDS = {
+     ...
+-    "try", "catch", "finally", "throw", "bring",
++    "try", "catch", "finally", "throw", "bring", "unless", "until",
+ }
+</textarea>
+<p><strong>2. Parse and desugar</strong>, in <code>Parser</code>, next to the existing <code>while</code> case:</p>
+<textarea class="code" data-lang="text" data-file="quill.py">
+             if kw == "while":
+                 self.next()
+                 c = self.expr()
+                 return [While(c, self.block(), line=t.line)]
++            if kw == "unless":          # unless c: body   is   if not c: body
++                self.next()
++                c = self.expr()
++                return [If(Unary("not", c, line=t.line), self.block(), [], line=t.line)]
++            if kw == "until":           # until c: body    is   while not c: body
++                self.next()
++                c = self.expr()
++                return [While(Unary("not", c, line=t.line), self.block(), line=t.line)]
+</textarea>
+<p>Passing <code>line=t.line</code> to every new node matters: error messages and debug output point at the user's line, even for nodes they never wrote.</p>
+<p><strong>3. Try it:</strong></p>
+<textarea class="code" data-lang="quill">
+class Main:
+    static def main():
+        n = 1
+        until n > 100:
+            n = n * 3
+        print("first power of 3 over 100:", n)
+        unless n % 2 == 0:
+            print(n, "is odd")
+        unless n > 1000:
+            print("and not over 1000")
+</textarea>
+<textarea class="code" data-lang="sh">
+$ python3 quill.py run unless.ql
+first power of 3 over 100: 243
+243 is odd
+and not over 1000
+
+$ printf 'class Main:\n    static def main():\n        unless:\n            print(1)\n' &gt; bad.ql
+$ python3 quill.py run bad.ql
+bad.ql:3: error: unexpected ':'
+</textarea>
+<p>Type checking came for free: <code>unless 5:</code> fails exactly like <code>if not 5:</code>, because after parsing they're the same tree.</p>
+<p><strong>4. Tests.</strong> Add a <code>tests/unless.ql</code> that checks both statements, including <code>break</code> and <code>continue</code> inside <code>until</code> and an <code>until</code> whose condition is true at the start (body runs zero times). Add a file to <code>tests/errors/</code> for the bad case; each starts with a <code># expect: &lt;message fragment&gt;</code> line. Then run the whole suite, which also runs everything under both sanitizers and <code>--check</code>:</p>
+<textarea class="code" data-lang="sh">
+sh tests/run_all.sh
+</textarea>
+
+<h3>The catch: compatibility</h3>
+<p>The change above has a cost. New keywords are reserved, so any existing program that used them as names stops compiling:</p>
+<textarea class="code" data-lang="sh">
+$ cat old.ql
+class Main:
+    static def main():
+        until = 5
+        print(until)
+$ python3 quill.py run old.ql          # before the change
+5
+$ python3 quill.py run old.ql          # after
+old.ql:3: error: unexpected '='
+</textarea>
+<p>By lesson 74's semantic versioning, that's a breaking change and needs a MAJOR version. Language designers avoid this in several ways: <dfn>soft keywords</dfn> that are only special at the start of a statement (Python's <code>match</code> works like this), reserving words years in advance, or simply not adding the feature. <code>if not</code> works fine. Deciding whether a feature is worth its cost is a bigger part of language design than implementing it.</p>
+
+<div class="callout warn"><span class="label">Contributing upstream</span><p>If you'd like a change in Quill itself, open an issue first describing the problem it solves and the compatibility cost, before sending code. Maintainers are much more likely to accept a change that was discussed first and arrives small and tested.</p></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Make <code>unless</code> and <code>until</code> <em>soft</em> keywords: leave them out of <code>KEYWORDS</code>, and in the statement parser treat a <code>NAME</code> token with that text as the keyword only when the next token starts an expression and the line ends with <code>:</code>. Check that <code>until = 5</code> still works.</p></li>
+<li><p>Add <code>unless … else</code>. Where does the <code>else</code> branch go in the desugared <code>If</code>?</p>
+<details><summary>Show answer</summary><p>It becomes the <code>orelse</code> list of <code>If(Unary("not", c), body, orelse)</code>. Reuse the parsing <code>if_stmt</code> already does for <code>else</code>.</p></details></li>
+<li><p>Find where <code>FuncGen</code> emits the null check before a field access, and skip it when the object expression is <code>self</code>. Compare <code>quill emit</code> output before and after, time an <code>-O0</code> build of a field-heavy loop, and run the test suite.</p></li>
+<li><p>Trace <code>x += 1</code> through the source. Is there an <code>AugAssign</code> node, or is it desugared? Find the answer with <code>grep</code>.</p></li>
+<li><p>Fix <code>str.join</code>'s quadratic behaviour from lesson 75 in <code>std/primitives.ql</code>, then measure the 1.6-million-piece case.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why does <code>FLOAT</code> come before <code>INT</code> in the token regex?</summary><p>Alternatives are tried in order and the first match wins; INT first would split <code>3.14</code> into three tokens.</p></details>
+<details><summary>What is desugaring?</summary><p>Implementing a feature by rewriting it into existing, simpler constructs, usually in the parser, so the rest of the compiler needs no changes.</p></details>
+<details><summary>Why is adding a keyword a breaking change?</summary><p>Programs that used the word as a name no longer compile.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Read docs and structure first, then follow one program through.</li>
+<li><code>quill.py</code>: regex lexer → dataclass AST → recursive descent parser with desugaring → <code>Module</code> + <code>FuncGen</code> → LLVM IR → clang.</li>
+<li>The prelude and <code>std/</code> are Quill, easy to read and to fix.</li>
+<li>New syntax can often be pure desugaring, but every language change has a compatibility cost.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

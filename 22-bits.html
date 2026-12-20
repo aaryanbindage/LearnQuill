@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bits, bytes and number formats</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="22-bits">
+<main><article>
+<h1>Bits, bytes and number formats</h1>
+<p class="lede">Underneath every <code>int</code> are 64 switches, each on or off. Most of the time you can ignore them. But flags, colours, file formats, hashing, graphics and operating system kernels all work at the level of bits, and Quill gives you every tool you need to do the same.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Read and write numbers in binary and hexadecimal.</li>
+<li>Use <code>&amp;</code>, <code>|</code>, <code>^</code>, <code>~</code>, <code>&lt;&lt;</code>, <code>&gt;&gt;</code> and <code>&gt;&gt;&gt;</code>.</li>
+<li>Pack several small values into one int, and test, set and clear flags.</li>
+<li>Understand two's complement and integer overflow.</li>
+</ul><p class="time">About 55 minutes.</p></section>
+
+<h2>Binary and hex</h2>
+<p>In decimal each digit is worth ten times the one to its right. In <dfn>binary</dfn> each is worth twice as much, and the only digits are 0 and 1. <dfn>Hexadecimal</dfn> (hex) uses sixteen digits, 0–9 then a–f, and each hex digit is exactly four bits, which makes it a compact way to write binary.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print(0b1011)             # binary literal
+        print(0xFF)               # hex literal
+        print(0xDEAD_BEEF)        # _ separates digits for readability
+        print((13).toBinary())    # back to text
+        print((255).toHex())
+        print((4096).toHex(), (4096).toBinary())
+</textarea>
+<table>
+<tr><th>Decimal</th><th>Binary</th><th>Hex</th></tr>
+<tr><td>0</td><td>0000</td><td>0</td></tr>
+<tr><td>5</td><td>0101</td><td>5</td></tr>
+<tr><td>10</td><td>1010</td><td>a</td></tr>
+<tr><td>15</td><td>1111</td><td>f</td></tr>
+<tr><td>255</td><td>1111 1111</td><td>ff</td></tr>
+</table>
+
+<h2>The bitwise operators</h2>
+<p>These work on each pair of bits separately:</p>
+<table>
+<tr><th>Operator</th><th>Name</th><th>A bit of the result is 1 when…</th></tr>
+<tr><td><code>a &amp; b</code></td><td>and</td><td>both bits are 1</td></tr>
+<tr><td><code>a | b</code></td><td>or</td><td>either bit is 1</td></tr>
+<tr><td><code>a ^ b</code></td><td>xor</td><td>the bits differ</td></tr>
+<tr><td><code>~a</code></td><td>not</td><td>the bit was 0</td></tr>
+</table>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def show(label: str, n: int):
+        print(label.padRight(8, " "), n.toBinary().padLeft(8, "0"), n)
+
+    static def main():
+        a = 0b1100
+        b = 0b1010
+        Main.show("a", a)
+        Main.show("b", b)
+        Main.show("a & b", a & b)
+        Main.show("a | b", a | b)
+        Main.show("a ^ b", a ^ b)
+</textarea>
+
+<h3>Shifts</h3>
+<p><code>x &lt;&lt; n</code> slides the bits left by n places, filling with zeros; that multiplies by 2<sup>n</sup>. <code>x &gt;&gt; n</code> slides right, dividing by 2<sup>n</sup> and keeping the sign. <code>x &gt;&gt;&gt; n</code> slides right filling with zeros, which matters for negative numbers.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print(1 << 10)        # 1024
+        print(40 >> 3)        # 5
+        print(-16 >> 2)       # -4: the sign is kept
+        print(-16 >>> 60)     # 15: zeros come in from the left
+</textarea>
+
+<h2>Flags: many booleans in one int</h2>
+<p>Each bit can be a yes/no setting. Give each one a power of two, then combine with <code>|</code>, test with <code>&amp;</code>, clear with <code>&amp; ~</code>, and flip with <code>^</code>. File permissions, keyboard modifiers and game object states all work like this.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Perm:
+    static def READ() -> int:
+        return 1 << 0
+    static def WRITE() -> int:
+        return 1 << 1
+    static def EXEC() -> int:
+        return 1 << 2
+
+    static def letter(p: int, flag: int, ch: str) -> str:
+        if p & flag != 0:
+            return ch
+        return "-"
+
+    static def describe(p: int) -> str:
+        return Perm.letter(p, Perm.READ(), "r") + Perm.letter(p, Perm.WRITE(), "w") + Perm.letter(p, Perm.EXEC(), "x")
+
+class Main:
+    static def main():
+        p = Perm.READ() | Perm.WRITE()
+        print(Perm.describe(p))
+        p = p | Perm.EXEC()          # set
+        print(Perm.describe(p))
+        p = p & ~Perm.WRITE()        # clear
+        print(Perm.describe(p))
+        p = p ^ Perm.READ()          # toggle
+        print(Perm.describe(p))
+</textarea>
+<p>Remember from the operator table that <code>&amp;</code> binds tighter than <code>!=</code>, so <code>p &amp; flag != 0</code> means <code>(p &amp; flag) != 0</code>, as you'd hope.</p>
+
+<h2>Packing values</h2>
+<p>A colour is often stored as one number: 8 bits each of red, green and blue, written <code>0xRRGGBB</code>. Shifts and masks pack and unpack it:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Color:
+    static def pack(r: int, g: int, b: int) -> int:
+        return (r << 16) | (g << 8) | b
+
+    static def red(c: int) -> int:
+        return (c >> 16) & 0xFF
+    static def green(c: int) -> int:
+        return (c >> 8) & 0xFF
+    static def blue(c: int) -> int:
+        return c & 0xFF
+
+class Main:
+    static def main():
+        orange = Color.pack(255, 165, 0)
+        print("#" + orange.toHex().padLeft(6, "0"))
+        print(Color.red(orange), Color.green(orange), Color.blue(orange))
+        teal = 0x008080
+        print(Color.red(teal), Color.green(teal), Color.blue(teal))
+</textarea>
+<p><code>&amp; 0xFF</code> is called a <dfn>mask</dfn>: it keeps the lowest 8 bits and zeroes the rest.</p>
+
+<h2>Negative numbers and overflow</h2>
+<p>An <code>int</code> is 64 bits in <dfn>two's complement</dfn>: the top bit means “negative”, and −1 is all ones. That's why <code>0xFFFFFFFFFFFFFFFF</code> is −1. Arithmetic that goes past the largest value wraps around instead of failing:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print(0xFFFFFFFFFFFFFFFF)
+        biggest = 0x7FFFFFFFFFFFFFFF
+        print(biggest)
+        print(biggest + 1)          # wraps to the most negative int
+        print(~0, -(1), ~5, -6)     # ~x is always -x - 1
+</textarea>
+<div class="callout warn"><span class="label">Overflow is silent</span><p>Quill doesn't stop when an <code>int</code> overflows. For counts and money that's a bug waiting to happen (though you'll rarely need more than 9 quintillion). For hashing and random number generators, wrapping is exactly what you want.</p></div>
+
+<div class="quiz"><p>What is <code>0b0110 ^ 0b0011</code>?</p>
+<button>0b0010</button><button>0b0111</button><button data-correct>0b0101</button>
+<p class="why">XOR sets a bit where the inputs differ: 0110 and 0011 differ in the second and fourth positions, giving 0101, which is 5.</p></div>
+
+<h2>Some classic tricks</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Bits:
+    static def popCount(n: int) -> int:     # how many 1 bits
+        c = 0
+        while n != 0:
+            n = n & (n - 1)                  # clears the lowest 1 bit
+            c += 1
+        return c
+
+    static def isPowerOfTwo(n: int) -> bool:
+        return n > 0 and (n & (n - 1)) == 0
+
+class Main:
+    static def main():
+        for n in [1, 6, 8, 255, 1024, 1000]:
+            print(n, "ones:", Bits.popCount(n), "power of two:", Bits.isPowerOfTwo(n))
+        a = 3
+        b = 9
+        a = a ^ b
+        b = a ^ b
+        a = a ^ b
+        print("swapped without a temp:", a, b)
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Using <code>xor</code> on ints. <code>xor</code> is for booleans; <code>^</code> is bitwise.</li>
+<li>Using <code>^</code> for powers. <code>2 ^ 3</code> is 1, not 8. Use <code>(2).pow(3)</code> or <code>1 &lt;&lt; 3</code>.</li>
+<li>Forgetting the mask after a shift, so higher bits leak into your value.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write <code>getBit(n, i) -&gt; bool</code> and <code>setBit(n, i) -&gt; int</code>, and use them to print which bits of 37 are set.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def getBit(n: int, i: int) -> bool:
+        return (n >> i) & 1 == 1
+
+    static def setBit(n: int, i: int) -> int:
+        return n | (1 << i)
+
+    static def main():
+        for i in range(8):
+            if Main.getBit(37, i):
+                print("bit", i, "is set")
+        print(Main.setBit(37, 1))
+</textarea></details></li>
+<li><p>Reverse the order of the lowest 8 bits of a number (so <code>0b00000001</code> becomes <code>0b10000000</code>).</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def reverse8(n: int) -> int:
+        r = 0
+        for i in range(8):
+            r = (r << 1) | ((n >> i) & 1)
+        return r
+
+    static def main():
+        print(Main.reverse8(1).toBinary())
+        print(Main.reverse8(0b11010000).toBinary())
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>How do you test whether bit 3 of <code>n</code> is set?</summary><p><code>n &amp; (1 &lt;&lt; 3) != 0</code></p></details>
+<details><summary>What's the difference between <code>&gt;&gt;</code> and <code>&gt;&gt;&gt;</code>?</summary><p><code>&gt;&gt;</code> copies the sign bit in from the left; <code>&gt;&gt;&gt;</code> brings in zeros.</p></details>
+<details><summary>Why is <code>~0</code> equal to −1?</summary><p>~0 is all 64 bits set, which in two's complement means −1.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>0b…</code> and <code>0x…</code> literals; <code>toBinary()</code> and <code>toHex()</code> to print.</li>
+<li><code>&amp; | ^ ~</code> work bit by bit; shifts multiply or divide by powers of two.</li>
+<li>Flags: set with <code>|</code>, test with <code>&amp;</code>, clear with <code>&amp; ~</code>, toggle with <code>^</code>.</li>
+<li>Ints are 64-bit two's complement and wrap silently on overflow.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

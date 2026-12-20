@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shortest paths: BFS and Dijkstra</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="49-shortest-paths">
+<main><article>
+<h1>Shortest paths: BFS and Dijkstra</h1>
+<p class="lede">Your phone's map app finds the fastest route across a country in a fraction of a second. Underneath is one of the most famous algorithms in computing, Dijkstra's, plus a clever extension called A*. You already know BFS finds the fewest steps; this lesson handles roads of different lengths.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>See why BFS isn't enough for weighted graphs.</li>
+<li>Implement Dijkstra's algorithm with a priority queue.</li>
+<li>Reconstruct the actual route, not just its length.</li>
+<li>Speed up searches with A* and a heuristic.</li>
+</ul><p class="time">About 70 minutes.</p></section>
+
+<h2>Why BFS isn't enough</h2>
+<p>BFS counts edges. But a route with two long roads can be worse than one with three short ones. With weights (distances, times, costs), we need to always extend the route that is <em>shortest so far</em>, not the one with fewest edges.</p>
+<pre>       4           A → B → D = 4 + 4 = 8 km     (2 roads)
+   A ─────── B     A → C → E → D = 1 + 2 + 2 = 5 km  (3 roads)
+   │         │ 4
+ 1 │         D
+   C ── E ───┘
+     2    2</pre>
+
+<h2>Dijkstra's algorithm</h2>
+<ol>
+<li>Set every distance to infinity, except the start, which is 0.</li>
+<li>Repeatedly take the unvisited place with the smallest known distance. Its distance is now final.</li>
+<li>For each road out of it, if going this way is shorter than the neighbour's known distance, update it (this is called <dfn>relaxing</dfn> the edge).</li>
+</ol>
+<p>Why is step 2 safe? All roads have non-negative length, so no other route could later reach the closest place more cheaply: any such route would have to pass through a place that's already further away.</p>
+<p>A priority queue makes “take the smallest” fast. We'll push (distance, place) pairs into a min-heap, encoded as one int: <code>distance * 1000 + place</code>. If a place gets pushed several times, we skip stale entries when they come out.</p>
+<textarea class="code" data-lang="quill" data-module="roads.ql">
+class Edge:
+    to: int
+    km: int
+    def init(self, to: int, km: int):
+        self.to = to
+        self.km = km
+
+class MinHeap:
+    a: List[int]
+    def init(self):
+        self.a = new List[int]()
+    def push(self, x: int):
+        self.a.add(x)
+        i = self.a.size() - 1
+        while i > 0 and self.a[(i - 1) / 2] > self.a[i]:
+            p = (i - 1) / 2
+            t = self.a[p]
+            self.a[p] = self.a[i]
+            self.a[i] = t
+            i = p
+    def pop(self) -> int:
+        top = self.a[0]
+        last = self.a.pop()
+        if not self.a.isEmpty():
+            self.a[0] = last
+            i = 0
+            n = self.a.size()
+            while true:
+                s = i
+                l = 2 * i + 1
+                if l < n and self.a[l] < self.a[s]:
+                    s = l
+                if l + 1 < n and self.a[l + 1] < self.a[s]:
+                    s = l + 1
+                if s == i:
+                    break
+                t = self.a[s]
+                self.a[s] = self.a[i]
+                self.a[i] = t
+                i = s
+        return top
+    def isEmpty(self) -> bool:
+        return self.a.isEmpty()
+
+class Map2:
+    names: List[str]
+    adj: List[List[Edge]]
+    def init(self):
+        self.names = new List[str]()
+        self.adj = new List[List[Edge]]()
+    def place(self, name: str) -> int:
+        self.names.add(name)
+        self.adj.add(new List[Edge]())
+        return self.names.size() - 1
+    def road(self, a: int, b: int, km: int):
+        self.adj[a].add(new Edge(b, km))
+        self.adj[b].add(new Edge(a, km))
+
+class Dijkstra:
+    dist: Array[int]
+    prev: Array[int]
+    visited: int
+
+    def init(self, m: Map2, start: int):
+        n = m.names.size()
+        self.dist = new Array[int](n)
+        self.prev = new Array[int](n)
+        for i in range(n):
+            self.dist[i] = 1000000000
+            self.prev[i] = -1
+        self.dist[start] = 0
+        pq = new MinHeap()
+        pq.push(start)
+        done = new Array[bool](n)
+        while not pq.isEmpty():
+            top = pq.pop()
+            u = top % 1000
+            if done[u]:
+                continue                        # a stale entry
+            done[u] = true
+            self.visited += 1
+            for e in m.adj[u]:
+                nd = self.dist[u] + e.km
+                if nd < self.dist[e.to]:
+                    self.dist[e.to] = nd
+                    self.prev[e.to] = u
+                    pq.push(nd * 1000 + e.to)
+
+    def route(self, m: Map2, to: int) -> str:
+        path = new List[str]()
+        cur = to
+        while cur != -1:
+            path.insert(0, m.names[cur])
+            cur = self.prev[cur]
+        return " -> ".join(path)
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring roads
+
+class Main:
+    static def main():
+        m = new Map2()
+        a = m.place("A")
+        b = m.place("B")
+        c = m.place("C")
+        d = m.place("D")
+        e = m.place("E")
+        m.road(a, b, 4)
+        m.road(b, d, 4)
+        m.road(a, c, 1)
+        m.road(c, e, 2)
+        m.road(e, d, 2)
+        r = new Dijkstra(m, a)
+        for i in range(m.names.size()):
+            print(m.names[i], r.dist[i], "km via", r.route(m, i))
+</textarea>
+<p>The <code>prev</code> array stores, for each place, the place we came from on the best route. Walking it backwards from the destination gives the route, exactly as with BFS parents in lesson 42.</p>
+
+<div class="quiz"><p>Why does Dijkstra require roads with non-negative lengths?</p>
+<button>Negative numbers can't be stored in a heap</button><button data-correct>A place's distance is treated as final when it's taken from the queue; a negative road could later make it shorter</button><button>It doesn't; any lengths work</button>
+<p class="why">The greedy “closest is final” step relies on routes never getting shorter as they get longer. For negative weights, use the Bellman–Ford algorithm.</p></div>
+
+<h2>A real-ish map</h2>
+<textarea class="code" data-lang="quill" data-run>
+bring roads
+
+class Main:
+    static def main():
+        m = new Map2()
+        names = ["London", "Oxford", "Cambridge", "Birmingham", "Bristol", "Leeds", "Manchester", "York", "Newcastle", "Edinburgh"]
+        for n in names:
+            m.place(n)
+        roads = [[0, 1, 90], [0, 2, 100], [0, 3, 190], [1, 3, 110], [1, 4, 120], [0, 4, 190],
+                 [2, 5, 240], [3, 6, 140], [3, 5, 190], [6, 5, 70], [5, 7, 40], [7, 8, 140],
+                 [6, 8, 230], [8, 9, 190], [6, 9, 350]]
+        for r in roads:
+            m.road(r[0], r[1], r[2])
+        d = new Dijkstra(m, 0)
+        for target in [4, 7, 9]:
+            print(names[target].padRight(10, " "), str(d.dist[target]).padLeft(4, " "), "km:", d.route(m, target))
+        print("places finalised:", d.visited)
+</textarea>
+<p>With a binary heap, Dijkstra runs in O((V + E) log V). A map of a whole country has millions of junctions and still answers in well under a second.</p>
+
+<h2>A*: aim at the target</h2>
+<p>Dijkstra explores in growing circles around the start, including directions that lead away from the destination. <dfn>A*</dfn> (A-star) adds a <dfn>heuristic</dfn>: an estimate of the distance still to go, like the straight-line distance. It always expands the place with the smallest <em>distance so far + estimated distance remaining</em>, so the search leans towards the goal.</p>
+<p>As long as the heuristic never overestimates (it's <dfn>admissible</dfn>), A* still finds the shortest route. On grids, the <dfn>Manhattan distance</dfn> |dx| + |dy| is a perfect heuristic when you can only move in four directions.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring roads
+
+class Grid:
+    static def solve(rows: List[str], useHeuristic: bool) -> int:
+        h = rows.size()
+        w = rows[0].length()
+        sx = 0
+        sy = 0
+        gx = 0
+        gy = 0
+        for y in range(h):
+            for x in range(w):
+                if rows[y].charAt(x) == "S":
+                    sx = x
+                    sy = y
+                if rows[y].charAt(x) == "G":
+                    gx = x
+                    gy = y
+        dist = new Array[int](w * h)
+        for i in range(w * h):
+            dist[i] = 1000000
+        done = new Array[bool](w * h)
+        dist[sy * w + sx] = 0
+        pq = new MinHeap()
+        pq.push(sy * w + sx)            # priority 0
+        expanded = 0
+        dxs = [1, -1, 0, 0]
+        dys = [0, 0, 1, -1]
+        while not pq.isEmpty():
+            cell = pq.pop() % 100000
+            if done[cell]:
+                continue
+            done[cell] = true
+            expanded += 1
+            x = cell % w
+            y = cell / w
+            if x == gx and y == gy:
+                break
+            for k in range(4):
+                nx = x + dxs[k]
+                ny = y + dys[k]
+                if nx >= 0 and ny >= 0 and nx < w and ny < h and rows[ny].charAt(nx) != "#":
+                    n = ny * w + nx
+                    nd = dist[cell] + 1
+                    if nd < dist[n]:
+                        dist[n] = nd
+                        est = 0
+                        if useHeuristic:
+                            est = (gx - nx).abs() + (gy - ny).abs()
+                        pq.push((nd + est) * 100000 + n)
+        print("  path length", dist[gy * w + gx], "- cells expanded:", expanded)
+        return expanded
+
+class Main:
+    static def main():
+        rows = ["....................",
+                "....................",
+                "..S.......#.........",
+                "..........#.........",
+                "..........#......G..",
+                "..........#.........",
+                "....................",
+                "...................."]
+        print("Dijkstra:")
+        Grid.solve(rows, false)
+        print("A*:")
+        Grid.solve(rows, true)
+</textarea>
+<p>Same shortest path, far fewer cells examined. Games use A* for every character that walks around a map; project 5 uses it on a maze.</p>
+
+<h2>Choosing an algorithm</h2>
+<table>
+<tr><th>Situation</th><th>Use</th></tr>
+<tr><td>every edge costs the same</td><td>BFS: O(V + E)</td></tr>
+<tr><td>non-negative weights</td><td>Dijkstra: O((V + E) log V)</td></tr>
+<tr><td>non-negative weights, one target, a good estimate</td><td>A*</td></tr>
+<tr><td>negative weights</td><td>Bellman–Ford: O(V × E)</td></tr>
+<tr><td>distances between all pairs, small graph</td><td>Floyd–Warshall: O(V³)</td></tr>
+</table>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Marking a place done when it's pushed rather than when it's popped.</li>
+<li>Not skipping stale queue entries, so places are processed repeatedly.</li>
+<li>An overestimating A* heuristic: faster, but the path may not be the shortest.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add a road from Oxford to York of 200 km to the map. Does the route to Edinburgh change? Predict, then check.</p></li>
+<li><p>Write Floyd–Warshall for a 4-place graph: <code>d[i][j] = min(d[i][j], d[i][k] + d[k][j])</code> for each k, i, j.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        n = 4
+        INF = 1000000
+        d = new Array[int](n * n)
+        for i in range(n * n):
+            d[i] = INF
+        for i in range(n):
+            d[i * n + i] = 0
+        for e in [[0, 1, 5], [0, 3, 10], [1, 2, 3], [2, 3, 1]]:
+            d[e[0] * n + e[1]] = e[2]
+            d[e[1] * n + e[0]] = e[2]
+        for k in range(n):
+            for i in range(n):
+                for j in range(n):
+                    if d[i * n + k] + d[k * n + j] < d[i * n + j]:
+                        d[i * n + j] = d[i * n + k] + d[k * n + j]
+        for i in range(n):
+            row = ""
+            for j in range(n):
+                row += str(d[i * n + j]).padLeft(4, " ")
+            print(row)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does Dijkstra always take from the queue next?</summary><p>The unfinished place with the smallest known distance from the start.</p></details>
+<details><summary>What makes an A* heuristic admissible?</summary><p>It never overestimates the true remaining distance.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>BFS for equal costs; Dijkstra for non-negative weights; A* to aim at one target.</li>
+<li>A min-heap of (distance, place), skipping stale entries.</li>
+<li>Store the previous place to rebuild the route.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Threads and locks</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="27-threads">
+<main><article>
+<h1>Threads and locks</h1>
+<p class="lede">Your computer has several processor cores, but a normal program uses one. Threads let a program do several things at the same time. They're powerful, and they're also the easiest way to write a bug that happens once in a thousand runs. This lesson shows you both sides.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Start threads by subclassing <code>Thread</code>, and wait for them with <code>join</code>.</li>
+<li>Split work across threads and combine the results.</li>
+<li>Understand data races, and prevent them with a <code>Mutex</code>.</li>
+<li>Avoid deadlocks, and always unlock with <code>finally</code>.</li>
+</ul><p class="time">About 55 minutes.</p></section>
+
+<h2>Starting a thread</h2>
+<p><code>Thread</code> is a built-in class. Subclass it and override <code>run()</code>. Calling <code>start()</code> runs <code>run()</code> on a new thread, while the caller carries on. <code>join()</code> waits for the thread to finish.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Greeter < Thread:
+    name: str
+    def init(self, name: str):
+        self.name = name
+    def run(self):
+        print("hello from", self.name)
+
+class Main:
+    static def main():
+        t = new Greeter("a worker thread")
+        t.start()
+        t.join()
+        print("main thread: the worker finished")
+</textarea>
+<div class="callout warn"><span class="label">Always join</span><p>When <code>main</code> returns, the program exits, even if threads are still running. If you care about a thread's work, <code>join</code> it before <code>main</code> ends.</p></div>
+
+<h2>Splitting up work</h2>
+<p>A thread can't return a value, but it can store its result in a field, which the main thread reads after <code>join</code>. Here four threads each add up a quarter of a range:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Summer < Thread:
+    lo: int
+    hi: int
+    total: int
+    def init(self, lo: int, hi: int):
+        self.lo = lo
+        self.hi = hi
+    def run(self):
+        for i in range(self.lo, self.hi):
+            self.total += i
+
+class Main:
+    static def main():
+        n = 2000000
+        workers = new List[Summer]()
+        for k in range(4):
+            workers.add(new Summer(k * n / 4, (k + 1) * n / 4))
+        for w in workers:
+            w.start()
+        grand = 0
+        for w in workers:
+            w.join()
+            grand += w.total
+        print("sum of 0 ..", n - 1, "=", grand)
+        print("check:", n * (n - 1) / 2)
+</textarea>
+<p>Each thread writes only its own <code>total</code>, and the main thread reads them only after <code>join</code>. Nothing is shared while the threads run, so this is perfectly safe. <strong>Sharing nothing is the best way to stay safe.</strong></p>
+
+<h2>A data race</h2>
+<p>Now let's share something. Four threads each add 1 to the same counter 100,000 times. You'd expect 400,000:</p>
+<textarea class="code" data-lang="quill" data-run data-browser-only>
+class Counter:
+    n: int
+
+class Adder < Thread:
+    c: Counter
+    def init(self, c: Counter):
+        self.c = c
+    def run(self):
+        for i in range(100000):
+            self.c.n += 1
+
+class Main:
+    static def main():
+        c = new Counter()
+        ts = new List[Adder]()
+        for i in range(4):
+            ts.add(new Adder(c))
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        print("expected 400000, got", c.n)
+</textarea>
+<p>Compiled natively on a multi-core machine, this usually prints <em>less</em> than 400,000, and a different number each time. (In the browser, threads take turns, so you may well see the right answer, which is exactly what makes races so sneaky.)</p>
+<p>Why? <code>c.n += 1</code> is really three steps: read <code>n</code>, add one, write it back. If two threads both read 41 before either writes, both write 42, and one increment is lost. This is a <dfn>data race</dfn>: two threads touching the same data at the same time, with at least one writing.</p>
+<pre>  thread A            thread B
+  read n  (41)
+                      read n  (41)
+  write 42
+                      write 42      ← A's increment is lost</pre>
+
+<h2>Mutex: one at a time</h2>
+<p>A <code>Mutex</code> (“mutual exclusion”) is a lock. Only one thread can hold it. Another thread calling <code>lock()</code> waits until the holder calls <code>unlock()</code>. Wrap every access to shared data in the lock and the race disappears:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Counter:
+    n: int
+    lock: Mutex
+    def init(self):
+        self.lock = new Mutex()
+    def increment(self):
+        self.lock.lock()
+        self.n += 1
+        self.lock.unlock()
+
+class Adder < Thread:
+    c: Counter
+    def init(self, c: Counter):
+        self.c = c
+    def run(self):
+        for i in range(100000):
+            self.c.increment()
+
+class Main:
+    static def main():
+        c = new Counter()
+        ts = new List[Adder]()
+        for i in range(4):
+            ts.add(new Adder(c))
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        print("expected 400000, got", c.n)
+</textarea>
+<p>Putting the lock <em>inside</em> the class that owns the data is good design: no caller can forget it. The section between <code>lock()</code> and <code>unlock()</code> is called a <dfn>critical section</dfn>; keep it short, because other threads wait while you're in it.</p>
+
+<h3>Unlock with finally</h3>
+<p>If code between <code>lock</code> and <code>unlock</code> throws, the unlock never happens and every other thread waits forever. Quill doesn't unlock for you, so use <code>finally</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Bank:
+    balance: int
+    lock: Mutex
+    def init(self, b: int):
+        self.balance = b
+        self.lock = new Mutex()
+
+    def withdraw(self, amount: int):
+        self.lock.lock()
+        try:
+            if amount > self.balance:
+                throw new Error("insufficient funds")
+            self.balance -= amount
+        finally:
+            self.lock.unlock()
+
+class Main:
+    static def main():
+        b = new Bank(100)
+        b.withdraw(30)
+        try:
+            b.withdraw(500)
+        catch Error as e:
+            print("refused:", e.message)
+        b.withdraw(20)                  # works: the lock was released
+        print("balance:", b.balance)
+</textarea>
+
+<div class="quiz"><p>Two threads only <em>read</em> a list that was filled before they started, and nobody changes it afterwards. Do they need a lock?</p>
+<button>Yes, every shared access needs a lock</button><button data-correct>No, sharing data that nobody changes is safe</button>
+<p class="why">A race needs at least one writer. Data that's set up first and then only read can be shared freely. (Reference counts are updated atomically, so sharing objects is memory safe.)</p></div>
+
+<h2>Deadlock</h2>
+<p>A Quill <code>Mutex</code> isn't re-entrant: if a thread that already holds a lock calls <code>lock()</code> on it again, it waits for itself forever. And with two locks, thread A can hold lock 1 and wait for lock 2 while thread B holds lock 2 and waits for lock 1. Neither can move. That's a <dfn>deadlock</dfn>.</p>
+<p>The standard cure: <strong>always take locks in the same order</strong>. If every thread locks account 1 before account 2 (say, by lower id first), a cycle of waiting can't form.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Account:
+    id: int
+    balance: int
+    lock: Mutex
+    def init(self, id: int, b: int):
+        self.id = id
+        self.balance = b
+        self.lock = new Mutex()
+
+class Transfers:
+    static def move(a: Account, b: Account, amount: int):
+        first = a
+        second = b
+        if b.id < a.id:
+            first = b
+            second = a
+        first.lock.lock()
+        second.lock.lock()
+        a.balance -= amount
+        b.balance += amount
+        second.lock.unlock()
+        first.lock.unlock()
+
+class Mover < Thread:
+    from: Account
+    to: Account
+    def init(self, from: Account, to: Account):
+        self.from = from
+        self.to = to
+    def run(self):
+        for i in range(10000):
+            Transfers.move(self.from, self.to, 1)
+
+class Main:
+    static def main():
+        x = new Account(1, 50000)
+        y = new Account(2, 50000)
+        t1 = new Mover(x, y)
+        t2 = new Mover(y, x)
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+        print(x.balance, y.balance, "total", x.balance + y.balance)
+</textarea>
+
+<h2>Sleeping</h2>
+<p><code>Thread.sleep(ms)</code> pauses the current thread. It's useful for animations, polling and demos, but never use sleep to “fix” a race. Use a lock.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Ticker < Thread:
+    def run(self):
+        for i in range(3):
+            print("tick", i)
+            Thread.sleep(50)
+
+class Main:
+    static def main():
+        t = new Ticker()
+        t.start()
+        t.join()
+        print("done")
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Calling <code>run()</code> instead of <code>start()</code>: it just runs on the current thread.</li>
+<li>Forgetting to <code>join</code>, so <code>main</code> exits before the work is done.</li>
+<li>Locking writes but not reads. Readers need the lock too.</li>
+<li>Assuming “it worked when I ran it” means no race. Races are timing-dependent.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Count the primes below 200,000 using four threads, each checking every fourth number, and combine their counts.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class PrimeCounter < Thread:
+    start_: int
+    count: int
+    def init(self, s: int):
+        self.start_ = s
+    static def isPrime(n: int) -> bool:
+        if n < 2:
+            return false
+        d = 2
+        while d * d <= n:
+            if n % d == 0:
+                return false
+            d += 1
+        return true
+    def run(self):
+        n = self.start_
+        while n < 200000:
+            if PrimeCounter.isPrime(n):
+                self.count += 1
+            n += 4
+
+class Main:
+    static def main():
+        ts = new List[PrimeCounter]()
+        for k in range(4):
+            ts.add(new PrimeCounter(k))
+        for t in ts:
+            t.start()
+        total = 0
+        for t in ts:
+            t.join()
+            total += t.count
+        print("primes below 200000:", total)
+</textarea></details></li>
+<li><p>Make a thread-safe <code>Log</code> class whose <code>add(line)</code> appends to a list under a lock, and have three threads each add five lines. Print the total number of lines.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Log:
+    lines: List[str]
+    lock: Mutex
+    def init(self):
+        self.lines = new List[str]()
+        self.lock = new Mutex()
+    def add(self, s: str):
+        self.lock.lock()
+        self.lines.add(s)
+        self.lock.unlock()
+
+class Writer < Thread:
+    log: Log
+    id: int
+    def init(self, log: Log, id: int):
+        self.log = log
+        self.id = id
+    def run(self):
+        for i in range(5):
+            self.log.add("writer " + str(self.id) + " line " + str(i))
+
+class Main:
+    static def main():
+        log = new Log()
+        ws = [new Writer(log, 1), new Writer(log, 2), new Writer(log, 3)]
+        for w in ws:
+            w.start()
+        for w in ws:
+            w.join()
+        print(log.lines.size(), "lines")
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What's a data race?</summary><p>Two threads accessing the same data at the same time, at least one of them writing, without synchronisation.</p></details>
+<details><summary>How do you avoid deadlock with several locks?</summary><p>Always acquire them in one fixed order.</p></details>
+<details><summary>Why unlock in <code>finally</code>?</summary><p>So an exception can't leave the lock held forever.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Subclass <code>Thread</code>, override <code>run</code>, call <code>start</code>, then <code>join</code>.</li>
+<li>Results go in fields, read after <code>join</code>. Share nothing when you can.</li>
+<li>Guard shared mutable data with a <code>Mutex</code>, reads and writes alike, unlocking in <code>finally</code>.</li>
+<li>Take multiple locks in a fixed order to avoid deadlock.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

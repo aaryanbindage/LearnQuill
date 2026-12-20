@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sets, literals and sorting</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="15-sets-sorting">
+<main><article>
+<h1>Sets, literals and sorting</h1>
+<p class="lede">This lesson rounds out Quill's collections. Sets hold each value once and answer “is this in here?” instantly. Sorting puts lists in order, including lists of your own objects. Along the way you'll see the full rules for collection literals.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Use <code>Set[T]</code> to remove duplicates and test membership.</li>
+<li>Combine sets with union, intersection and difference.</li>
+<li>Sort lists with <code>sort</code>, <code>sortDesc</code> and <code>sorted</code>.</li>
+<li>Make your own classes sortable with <code>compareTo</code>.</li>
+<li>Know how Quill decides the type of a literal.</li>
+</ul><p class="time">About 45 minutes.</p></section>
+
+<h2>Sets</h2>
+<p>A <dfn>set</dfn> is a collection where each value appears at most once, and order doesn't matter. Adding something that's already there does nothing.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        seen = new Set[str]()
+        for w in "to be or not to be".split(" "):
+            seen.add(w)
+        print(seen.size(), "different words")
+        print(seen.has("be"), seen.has("maybe"))
+
+        primes = {2, 3, 5, 7, 11}      # a set literal
+        print(primes.has(9))
+        print(primes.add(13), primes.add(13))   # true the first time, false after
+        for p in primes.sortedItems():
+            print(p)
+</textarea>
+<p><code>{a, b, c}</code> is a set literal, and <code>{k -&gt; v}</code> is a map literal: the arrows tell them apart. <code>add</code> and <code>remove</code> return whether the set actually changed. Like maps, sets have no fixed order, so <code>sortedItems()</code> gives you a sorted list when you want to print them.</p>
+
+<h3>Set operations</h3>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def show(label: str, s: Set[str]):
+        print(label.padRight(14, " ") + ", ".join(s.sortedItems()))
+
+    static def main():
+        alice = {"chess", "piano", "running", "baking"}
+        bob = {"running", "gaming", "chess", "cycling"}
+        Main.show("either:", alice.union(bob))
+        Main.show("both:", alice.intersect(bob))
+        Main.show("only alice:", alice.difference(bob))
+        Main.show("just one:", alice.symDiff(bob))
+        print(alice.isDisjoint(bob), {"chess"}.isSubsetOf(alice))
+</textarea>
+<table>
+<tr><th>Method</th><th>Result</th></tr>
+<tr><td><code>a.union(b)</code></td><td>everything in either</td></tr>
+<tr><td><code>a.intersect(b)</code></td><td>only what's in both</td></tr>
+<tr><td><code>a.difference(b)</code></td><td>in <code>a</code> but not <code>b</code></td></tr>
+<tr><td><code>a.symDiff(b)</code></td><td>in exactly one of them</td></tr>
+<tr><td><code>addAll</code>, <code>removeAll</code>, <code>retainAll</code></td><td>the same ideas, changing <code>a</code> in place</td></tr>
+<tr><td><code>isSubsetOf</code>, <code>isSupersetOf</code>, <code>isDisjoint</code>, <code>equals</code></td><td>comparisons</td></tr>
+</table>
+<div class="callout tip"><span class="label">Why not just use a list?</span>
+<p><code>list.contains(x)</code> checks every element one by one, which gets slow for big lists. <code>set.has(x)</code> jumps straight to the answer however big the set is. When you mostly ask “have I seen this?”, use a set.</p></div>
+
+<h2>Sorting</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def show(xs: List[int]):
+        parts = new List[str]()
+        for x in xs:
+            parts.add(str(x))
+        print(" ".join(parts))
+
+    static def main():
+        nums = [42, 7, 19, 3, 25]
+        copy = nums.sorted()     # a sorted copy; nums unchanged
+        Main.show(nums)
+        Main.show(copy)
+        nums.sort()              # sorts nums itself
+        Main.show(nums)
+        nums.sortDesc()
+        Main.show(nums)
+        nums.reverse()
+        Main.show(nums)
+        print(nums.min(), nums.max(), nums.isSorted())
+
+        words = ["pear", "Apple", "fig", "banana"]
+        words.sort()
+        print(", ".join(words))
+</textarea>
+<p>Strings sort by character code, so all capital letters come before all lower-case ones (<code>Apple</code> before <code>banana</code>, but <code>Zebra</code> would come before <code>apple</code> too). To sort ignoring case, compare lower-case versions, as below. Sorting is <dfn>stable</dfn>: equal elements keep their original order.</p>
+
+<h2>Sorting your own objects: compareTo</h2>
+<p>Quill doesn't know how to order your objects until you tell it. Define a method <code>compareTo(self, other: YourClass) -&gt; int</code> that returns a negative number if <code>self</code> should come first, positive if <code>other</code> should, and 0 if they're equal:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Player:
+    name: str
+    score: int
+    def init(self, name: str, score: int):
+        self.name = name
+        self.score = score
+
+    def compareTo(self, other: Player) -> int:
+        return other.score - self.score      # higher scores first
+
+    def toString(self) -> str:
+        return self.name + " (" + str(self.score) + ")"
+
+class Main:
+    static def main():
+        board = [new Player("Ana", 30), new Player("Ben", 45), new Player("Cy", 12), new Player("Di", 45)]
+        board.sort()
+        for i in range(board.size()):
+            print(str(i + 1) + ".", board[i])
+</textarea>
+<p>A neat trick for numbers is to subtract: <code>self.score - other.score</code> sorts ascending; swap them for descending. For strings, compare and return -1, 0 or 1:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Word:
+    text: str
+    def init(self, text: str):
+        self.text = text
+    def compareTo(self, other: Word) -> int:
+        a = self.text.lower()
+        b = other.text.lower()
+        if a < b:
+            return -1
+        if a > b:
+            return 1
+        return 0
+
+class Main:
+    static def main():
+        ws = [new Word("pear"), new Word("Apple"), new Word("fig"), new Word("Banana")]
+        ws.sort()
+        for w in ws:
+            print(w.text)
+</textarea>
+<p>Sorting a list of a class without <code>compareTo</code> is a compile error, so you can't forget.</p>
+
+<div class="quiz"><p>For ascending order by <code>age</code>, what should <code>compareTo</code> return?</p>
+<button>other.age - self.age</button><button data-correct>self.age - other.age</button><button>self.age == other.age</button>
+<p class="why">If <code>self</code> is younger, <code>self.age - other.age</code> is negative, which means “self comes first”. That's ascending.</p></div>
+
+<h2>The rules for literals</h2>
+<p>You've been using <code>[...]</code>, <code>{...}</code> and <code>{k -&gt; v}</code> for a while. Here's how Quill decides their type:</p>
+<ul>
+<li>If there's a declared type (a variable's type, a parameter, a return type), the literal takes that type: <code>ratios: List[float] = [1, 2.5]</code> makes the <code>1</code> a float.</li>
+<li>Otherwise it's worked out from the elements: all the same type, ints mixed with floats (giving float), or the type of one element that all the others fit into (<code>[new Animal(), new Dog()]</code> is a <code>List[Animal]</code>). Siblings like a <code>Dog</code> and a <code>Cat</code> need a declared type.</li>
+<li>An empty <code>[]</code> or <code>{}</code> always needs a declared type, and <code>{}</code> with a <code>Set</code> or <code>Map</code> type is empty of that kind.</li>
+<li>Literals can span several lines and may end with a trailing comma.</li>
+</ul>
+<textarea class="code" data-lang="quill" data-run>
+class Animal:
+    def name(self) -> str:
+        return "animal"
+class Dog < Animal:
+    def name(self) -> str:
+        return "dog"
+class Cat < Animal:
+    def name(self) -> str:
+        return "cat"
+
+class Main:
+    static def main():
+        mixed = [1, 2.5, 4]                  # List[float]
+        pets: List[Animal] = [new Dog(), new Cat()]   # siblings: declare the type
+        more = [new Animal(), new Dog()]     # List[Animal]: Dog fits into Animal
+        none: Set[int] = {}
+        menu = {
+            "starter" -> ["soup", "salad"],
+            "main" -> ["pie", "curry", "risotto"],
+        }
+        print(mixed[0], pets[1].name(), more[1].name(), none.size(), menu["main"].size())
+</textarea>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Given two lists of student names (who did homework 1, and homework 2), print in alphabetical order who did both, and who did only the first.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        hw1 = {"Ana", "Ben", "Cy", "Di"}
+        hw2 = {"Ben", "Di", "Ed"}
+        print("both:", ", ".join(hw1.intersect(hw2).sortedItems()))
+        print("only first:", ", ".join(hw1.difference(hw2).sortedItems()))
+</textarea></details></li>
+<li><p>Make a <code>Book</code> class with <code>title</code> and <code>year</code>, sortable by year (oldest first), and print a sorted reading list.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Book:
+    title: str
+    year: int
+    def init(self, title: str, year: int):
+        self.title = title
+        self.year = year
+    def compareTo(self, other: Book) -> int:
+        return self.year - other.year
+
+class Main:
+    static def main():
+        books = [new Book("Dune", 1965), new Book("Neuromancer", 1984), new Book("Frankenstein", 1818)]
+        books.sort()
+        for b in books:
+            print(b.year, b.title)
+</textarea></details></li>
+<li><p>Remove the duplicates from <code>[5, 3, 5, 1, 3, 9]</code> and print what's left, smallest first.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        unique = new Set[int]()
+        for n in [5, 3, 5, 1, 3, 9]:
+            unique.add(n)
+        for n in unique.sortedItems():
+            print(n)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>How do you tell a set literal from a map literal?</summary><p>A map literal's entries have arrows: <code>{"a" -&gt; 1}</code>. A set literal is just values: <code>{1, 2}</code>.</p></details>
+<details><summary>What's the difference between <code>xs.sort()</code> and <code>xs.sorted()</code>?</summary><p><code>sort()</code> reorders <code>xs</code> itself; <code>sorted()</code> returns a new sorted list and leaves <code>xs</code> alone.</p></details>
+<details><summary>What must a class define so a list of it can be sorted?</summary><p><code>compareTo(self, other: TheClass) -&gt; int</code>.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>Set[T]</code> holds unique values with fast <code>has</code>; union, intersect, difference and symDiff combine sets.</li>
+<li><code>sort</code>, <code>sortDesc</code>, <code>sorted</code>, <code>reverse</code>, <code>min</code>, <code>max</code> work on lists of basic types.</li>
+<li><code>compareTo</code> makes your own classes sortable.</li>
+<li>Literal types come from the declared type, or else from the elements.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

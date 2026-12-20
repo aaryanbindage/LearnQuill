@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loops</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="06-loops">
+<main><article>
+<h1>Loops</h1>
+<p class="lede">Computers never get bored. A loop runs a block of code again and again: a thousand times, once for every item in a list, or until something happens. Loops turn a few lines into a lot of work.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Count with <code>for i in range(...)</code>.</li>
+<li>Repeat while a condition is true with <code>while</code>.</li>
+<li>Build up totals and strings in a loop (the accumulator pattern).</li>
+<li>Leave a loop early with <code>break</code> and skip ahead with <code>continue</code>.</li>
+<li>Put loops inside loops, and avoid infinite loops.</li>
+</ul><p class="time">About 50 minutes.</p></section>
+
+<h2>Counting with for and range</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        for i in range(5):
+            print("lap", i)
+        print("finished")
+</textarea>
+<p><code>range(5)</code> produces the numbers 0, 1, 2, 3, 4: five numbers, starting at 0 and stopping <em>before</em> 5. The loop runs its block once for each, with <code>i</code> holding the current number. Each run through the block is an <dfn>iteration</dfn>.</p>
+<p>Give <code>range</code> two numbers to choose the start as well:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        for n in range(1, 11):
+            print("7 x", n, "=", 7 * n)
+</textarea>
+<table>
+<tr><th>Range</th><th>Numbers</th></tr>
+<tr><td><code>range(4)</code></td><td>0, 1, 2, 3</td></tr>
+<tr><td><code>range(1, 4)</code></td><td>1, 2, 3</td></tr>
+<tr><td><code>range(5, 8)</code></td><td>5, 6, 7</td></tr>
+<tr><td><code>range(3, 3)</code> or <code>range(5, 1)</code></td><td>none: the loop body never runs</td></tr>
+</table>
+<p>The loop variable (<code>i</code>, <code>n</code>) exists only inside the loop. You can reuse the same name in a later loop.</p>
+<div class="quiz"><p>How many times does <code>for i in range(2, 6):</code> run its block?</p>
+<button>6</button><button>5</button><button data-correct>4</button>
+<p class="why">It runs for 2, 3, 4 and 5: the end, 6, is excluded. In general <code>range(a, b)</code> runs <code>b - a</code> times.</p></div>
+
+<h2>The accumulator pattern</h2>
+<p>A very common shape: make a variable before the loop, then update it on every iteration.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        total = 0
+        for n in range(1, 101):
+            total += n
+        print("1 + 2 + ... + 100 =", total)
+
+        stars = ""
+        for i in range(5):
+            stars += "*"
+            print(stars)
+</textarea>
+<p>It also works for counting things that match a condition, with an <code>if</code> inside the loop:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        count = 0
+        for n in range(1, 51):
+            if n % 7 == 0:
+                count += 1
+        print("multiples of 7 up to 50:", count)
+</textarea>
+<p>And to go through a string, loop over its indexes:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        word = "mississippi"
+        vowels = 0
+        for i in range(word.length()):
+            c = word.charAt(i)
+            if c == "a" or c == "e" or c == "i" or c == "o" or c == "u":
+                vowels += 1
+        print(word, "has", vowels, "vowels")
+</textarea>
+
+<h2>The while loop</h2>
+<p><code>while</code> repeats as long as its condition is true. Use it when you don't know in advance how many iterations you need:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        money = 100.0
+        years = 0
+        while money < 200.0:
+            money = money * 1.07     # 7% growth per year
+            years += 1
+        print("Doubled after", years, "years:", money)
+</textarea>
+<p>Every <code>while</code> loop needs three things: a starting state (<code>money = 100.0</code>), a condition (<code>money &lt; 200.0</code>), and something inside that moves towards making the condition false (<code>money</code> growing). Forget the last one and the loop runs forever.</p>
+<textarea class="code" data-lang="quill" data-run data-timeout="3000" data-expect="timeout">
+class Main:
+    static def main():
+        n = 1
+        total = 0
+        while n <= 5:
+            total += n
+            # oops: n never changes, so n <= 5 stays true forever
+        print(total)
+</textarea>
+<p>That's an <dfn>infinite loop</dfn>. This page stops programs automatically after a few seconds (and you can always press <strong>■ Stop</strong>). On your own computer, press <kbd>Ctrl</kbd> + <kbd>C</kbd> in the terminal to stop a runaway program.</p>
+
+<h2>break and continue</h2>
+<p><code>break</code> leaves the loop immediately. <code>continue</code> skips the rest of this iteration and goes on to the next one.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        # find the first number above 100 that divides by 17
+        for n in range(101, 1000):
+            if n % 17 == 0:
+                print("found", n)
+                break
+
+        # print 1..10, skipping multiples of 3
+        for n in range(1, 11):
+            if n % 3 == 0:
+                continue
+            print(n)
+</textarea>
+<p>A <code>while true:</code> loop with a <code>break</code> inside is a common shape when the stopping test fits best in the middle of the loop:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        n = 27
+        steps = 0
+        while true:
+            if n == 1:
+                break
+            if n % 2 == 0:
+                n = n / 2
+            else:
+                n = 3 * n + 1
+            steps += 1
+        print("reached 1 after", steps, "steps")
+</textarea>
+
+<h2>Loops inside loops</h2>
+<p>A loop can contain another loop. The inner loop runs completely for every single iteration of the outer one:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        for row in range(1, 6):
+            line = ""
+            for col in range(1, 6):
+                line += str(row * col).padLeft(4, " ")
+            print(line)
+</textarea>
+<p>Here the outer loop runs 5 times and the inner one 5 times for each, so the innermost line runs 25 times. A <code>break</code> only leaves the innermost loop it's in.</p>
+<div class="try"><span class="label">Try it</span><ol>
+<li>Make it a 10 × 10 table.</li>
+<li>Change it to print a right-angled triangle of <code>#</code> characters, with row 1 having one <code>#</code> and row 5 having five. (Hint: the inner range can depend on <code>row</code>.)</li>
+</ol></div>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li><strong>Off by one:</strong> <code>range(1, 10)</code> stops at 9. To include 10, write <code>range(1, 11)</code>.</li>
+<li><strong>Resetting inside the loop:</strong> putting <code>total = 0</code> inside the loop instead of before it starts the count again every time.</li>
+<li><strong>A while loop that never ends,</strong> because nothing in it changes the condition.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Print the even numbers from 2 to 20.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        for n in range(1, 21):
+            if n % 2 == 0:
+                print(n)
+</textarea></details></li>
+<li><p>Calculate 10! (10 factorial: 1 × 2 × 3 × … × 10).</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        product = 1
+        for n in range(1, 11):
+            product *= n
+        print(product)
+</textarea></details></li>
+<li><p>Full FizzBuzz: for every number from 1 to 30, print <code>Fizz</code>, <code>Buzz</code>, <code>FizzBuzz</code> or the number.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        for n in range(1, 31):
+            if n % 15 == 0:
+                print("FizzBuzz")
+            elif n % 3 == 0:
+                print("Fizz")
+            elif n % 5 == 0:
+                print("Buzz")
+            else:
+                print(n)
+</textarea></details></li>
+<li><p>Find the smallest number whose square is greater than 2000, using a <code>while</code> loop.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        n = 1
+        while n * n <= 2000:
+            n += 1
+        print(n, "squared is", n * n)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Which numbers does <code>range(3, 7)</code> produce?</summary><p>3, 4, 5, 6.</p></details>
+<details><summary>When would you choose <code>while</code> over <code>for</code>?</summary><p>When you don't know in advance how many iterations you need, only the condition for stopping.</p></details>
+<details><summary>What's the difference between <code>break</code> and <code>continue</code>?</summary><p><code>break</code> ends the whole loop; <code>continue</code> ends only the current iteration and moves on to the next.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>for i in range(n)</code> counts 0 to n−1; <code>range(a, b)</code> counts a to b−1.</li>
+<li><code>while condition:</code> repeats until the condition is false; make sure something changes it.</li>
+<li>Accumulators (totals, counts, strings) are set up before the loop and updated inside.</li>
+<li><code>break</code> leaves a loop; <code>continue</code> skips to the next iteration.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

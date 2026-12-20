@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build your own hash table</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="39-hash-tables">
+<main><article>
+<h1>Build your own hash table</h1>
+<p class="lede">Quill's <code>Map</code> finds a value by its key in constant time, whether it holds ten entries or ten million. That sounds impossible: how can you find something without searching? The trick is hashing. In this lesson you'll build a working hash map from an array, and understand exactly why it's fast, and when it isn't.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Turn keys into array positions with a hash function.</li>
+<li>Handle collisions with separate chaining.</li>
+<li>Grow the table to keep the load factor low.</li>
+<li>Write your own hash function, and see what a bad one does.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>The idea</h2>
+<p>Arrays are fast because <code>a[i]</code> jumps straight to position i. If we could turn any key into a position, we could jump straight to its value. A <dfn>hash function</dfn> does that: it turns a key into a number, and <code>number % capacity</code> picks a slot, called a <dfn>bucket</dfn>.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        cap = 8
+        for key in ["apple", "banana", "cherry", "date", "elderberry"]:
+            h = hash(key)
+            print(key.padRight(12, " "), "hash", h, "-> bucket", Main.bucket(h, cap))
+
+    static def bucket(h: int, cap: int) -> int:
+        b = h % cap
+        if b < 0:
+            b += cap          # hashes can be negative
+        return b
+</textarea>
+<p>The built-in <code>hash(x)</code> works on ints, floats, bools and strings (by contents). Equal keys always give equal hashes; different keys usually give different ones.</p>
+
+<h2>Collisions</h2>
+<p>With more keys than buckets, or just bad luck, two keys land in the same bucket. That's a <dfn>collision</dfn>, and every hash table must handle it. The simplest approach is <dfn>separate chaining</dfn>: each bucket holds a small list of entries, and we search just that list.</p>
+<pre>  bucket 0: (date, 4)
+  bucket 1:
+  bucket 2: (apple, 1) → (cherry, 3)     ← a collision
+  bucket 3: (banana, 2)
+  ...</pre>
+<p>If the keys are spread evenly, each list stays short, so finding a key is a hash, a jump, and a check of one or two entries: O(1) on average.</p>
+
+<h2>Building HashMap</h2>
+<textarea class="code" data-lang="quill" data-module="hashmap.ql">
+class Entry:
+    key: str
+    value: int
+    next: Entry
+    def init(self, key: str, value: int, next: Entry):
+        self.key = key
+        self.value = value
+        self.next = next
+
+class HashMap:
+    buckets: Array[Entry]
+    count: int
+
+    def init(self):
+        self.buckets = new Array[Entry](8)
+
+    private def index(self, key: str, cap: int) -> int:
+        b = hash(key) % cap
+        if b < 0:
+            b += cap
+        return b
+
+    def put(self, key: str, value: int):
+        i = self.index(key, self.buckets.length)
+        e = self.buckets[i]
+        while e != null:
+            if e.key == key:
+                e.value = value          # existing key: replace
+                return
+            e = e.next
+        self.buckets[i] = new Entry(key, value, self.buckets[i])   # new key: add to the chain
+        self.count += 1
+        if self.count > self.buckets.length * 3 / 4:
+            self.grow()
+
+    def get(self, key: str) -> int:
+        e = self.buckets[self.index(key, self.buckets.length)]
+        while e != null:
+            if e.key == key:
+                return e.value
+            e = e.next
+        throw new Error("key not found: " + key)
+
+    def has(self, key: str) -> bool:
+        e = self.buckets[self.index(key, self.buckets.length)]
+        while e != null:
+            if e.key == key:
+                return true
+            e = e.next
+        return false
+
+    def remove(self, key: str) -> bool:
+        i = self.index(key, self.buckets.length)
+        prev: Entry = null
+        e = self.buckets[i]
+        while e != null:
+            if e.key == key:
+                if prev == null:
+                    self.buckets[i] = e.next
+                else:
+                    prev.next = e.next
+                self.count -= 1
+                return true
+            prev = e
+            e = e.next
+        return false
+
+    private def grow(self):
+        old = self.buckets
+        self.buckets = new Array[Entry](old.length * 2)
+        for b in range(old.length):
+            e = old[b]
+            while e != null:
+                nxt = e.next
+                i = self.index(e.key, self.buckets.length)
+                e.next = self.buckets[i]
+                self.buckets[i] = e
+                e = nxt
+
+    def size(self) -> int:
+        return self.count
+
+    def longestChain(self) -> int:
+        best = 0
+        for b in range(self.buckets.length):
+            n = 0
+            e = self.buckets[b]
+            while e != null:
+                n += 1
+                e = e.next
+            best = best.max(n)
+        return best
+</textarea>
+<textarea class="code" data-lang="quill" data-run>
+bring hashmap
+
+class Main:
+    static def main():
+        m = new HashMap()
+        m.put("ann", 31)
+        m.put("bo", 27)
+        m.put("ann", 32)              # replaces
+        print(m.get("ann"), m.get("bo"), m.has("cy"), m.size())
+        m.remove("bo")
+        print(m.has("bo"), m.size())
+        for i in range(1000):
+            m.put("key" + str(i), i)
+        print("size", m.size(), "buckets", m.buckets.length, "longest chain", m.longestChain())
+        print(m.get("key777"))
+</textarea>
+<p>After a thousand insertions the table has grown to 2048 buckets, and the longest chain is still only a few entries long. That's what keeps lookups O(1).</p>
+
+<h2>The load factor</h2>
+<p>The <dfn>load factor</dfn> is entries ÷ buckets. As it rises, chains get longer and lookups slow down. Our map doubles its buckets when the load factor passes ¾, and moves every entry to its new bucket (<dfn>rehashing</dfn>). Rehashing is O(n), but it happens rarely enough that inserts are O(1) amortised, the same deal as <code>List.add</code>.</p>
+
+<div class="quiz"><p>Why must every entry move to a new bucket when the table grows?</p>
+<button>To free the old memory</button><button data-correct>The bucket is <code>hash % capacity</code>, and the capacity changed</button><button>Because hashes change when the table grows</button>
+<p class="why">The hash of a key never changes, but taking it modulo a different capacity gives a different bucket.</p></div>
+
+<h2>Hash functions</h2>
+<p>A good hash function spreads keys evenly and is fast. A classic for strings is <dfn>FNV-1a</dfn>: start from a fixed number, and for each byte, XOR it in and multiply by a prime. Integer overflow wraps, which is exactly what we want here.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Hashes:
+    static def fnv1a(s: str) -> int:
+        h = 0xcbf29ce484222325
+        for i in range(s.length()):
+            h = h ^ s.byteAt(i)
+            h = h * 0x100000001b3
+        return h
+
+    static def terrible(s: str) -> int:
+        return s.length()             # every word of the same length collides
+
+class Main:
+    static def spread(useGood: bool) -> int:
+        cap = 64
+        counts = new Array[int](cap)
+        for i in range(1000):
+            k = "user" + str(i)
+            h = Hashes.terrible(k)
+            if useGood:
+                h = Hashes.fnv1a(k)
+            b = h % cap
+            if b < 0:
+                b += cap
+            counts[b] += 1
+        worst = 0
+        for c in counts:
+            worst = worst.max(c)
+        return worst
+
+    static def main():
+        print("fnv1a(\"quill\") =", Hashes.fnv1a("quill").toHex())
+        print("1000 keys in 64 buckets, fullest bucket:")
+        print("  good hash:    ", Main.spread(true))
+        print("  terrible hash:", Main.spread(false))
+</textarea>
+<p>With the terrible hash, nearly every key piles into a few buckets and the map degrades into a slow list search: O(n) per lookup. This isn't just theory: attackers have taken down web servers by sending keys chosen to collide.</p>
+
+<h2>Objects as keys</h2>
+<p>For objects, Quill's <code>Map</code> uses identity: two different objects are different keys even if their fields are equal. When you want “equal contents means the same key”, use a key built from the contents, such as a string:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Point:
+    x: int
+    y: int
+    def init(self, x: int, y: int):
+        self.x = x
+        self.y = y
+    def key(self) -> str:
+        return str(self.x) + "," + str(self.y)
+
+class Main:
+    static def main():
+        byObject = new Map[Point, str]()
+        byObject[new Point(1, 2)] = "treasure"
+        print(byObject.has(new Point(1, 2)))      # false: a different object
+
+        byKey = new Map[str, str]()
+        byKey[new Point(1, 2).key()] = "treasure"
+        print(byKey.has(new Point(1, 2).key()))   # true: same contents, same key
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Forgetting that <code>%</code> of a negative hash is negative.</li>
+<li>Changing an object's fields after using its contents as a key: it's now filed under the wrong bucket.</li>
+<li>Relying on iteration order. It depends on hashes and capacity, and changes as the table grows.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add <code>keys() -&gt; List[str]</code> to <code>HashMap</code>, then print them sorted.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring hashmap
+
+class Main:
+    static def keys(m: HashMap) -> List[str]:
+        out = new List[str]()
+        for b in range(m.buckets.length):
+            e = m.buckets[b]
+            while e != null:
+                out.add(e.key)
+                e = e.next
+        return out
+
+    static def main():
+        m = new HashMap()
+        for w in ["pear", "fig", "apple", "kiwi"]:
+            m.put(w, w.length())
+        ks = Main.keys(m)
+        ks.sort()
+        print(", ".join(ks))
+</textarea></details></li>
+<li><p>Use the <code>HashMap</code> to count word frequencies in a sentence, then compare with Quill's <code>Map</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring hashmap
+
+class Main:
+    static def main():
+        text = "the cat and the hat and the bat"
+        m = new HashMap()
+        for w in text.split(" "):
+            if m.has(w):
+                m.put(w, m.get(w) + 1)
+            else:
+                m.put(w, 1)
+        print("the:", m.get("the"), "and:", m.get("and"), "cat:", m.get("cat"))
+        q = new Map[str, int]()
+        for w in text.split(" "):
+            q[w] = q.getOr(w, 0) + 1
+        print("built-in agrees:", q["the"] == m.get("the"))
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What two things make a hash map O(1) on average?</summary><p>A hash function that spreads keys evenly, and growing the table to keep the load factor (and so the chain length) low.</p></details>
+<details><summary>What happens with a hash function that returns the same value for everything?</summary><p>Every key collides into one bucket, and lookups become an O(n) list search.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>hash(key) % capacity picks a bucket; equal keys must hash equally.</li>
+<li>Collisions are handled by chaining entries in a bucket.</li>
+<li>Growing at a load factor of ¾ keeps chains short: O(1) amortised.</li>
+<li>Bad hash functions turn O(1) into O(n).</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

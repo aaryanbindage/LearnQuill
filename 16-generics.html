@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Generics: writing your own containers</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="16-generics">
+<main><article>
+<h1>Generics: writing your own containers</h1>
+<p class="lede"><code>List[int]</code>, <code>List[str]</code>, <code>List[Player]</code>: one class, used with many types. That's a generic class, and you can write your own. By the end of this lesson you'll have built a stack, a pair and a growable list of your own, and you'll know how Quill turns generics into fast code.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Declare classes with type parameters, like <code>class Box[T]</code>.</li>
+<li>Use several type parameters, and nest generic types.</li>
+<li>Build a stack and your own growable list on top of <code>Array[T]</code>.</li>
+<li>Support indexing and <code>for</code> loops in your own classes.</li>
+<li>Understand how each instantiation becomes its own class.</li>
+</ul><p class="time">About 50 minutes.</p></section>
+
+<h2>A box for anything</h2>
+<p>Suppose you want a class that holds one value. Without generics you'd need <code>IntBox</code>, <code>StrBox</code>, <code>PlayerBox</code>… With a <dfn>type parameter</dfn>, you write it once:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Box[T]:
+    value: T
+
+    def init(self, v: T):
+        self.value = v
+
+    def get(self) -> T:
+        return self.value
+
+    def replace(self, v: T) -> T:
+        old = self.value
+        self.value = v
+        return old
+
+class Main:
+    static def main():
+        a = new Box[int](5)
+        b = new Box[str]("hello")
+        print(a.get() + 1, b.get().upper())
+        print(a.replace(10), a.get())
+</textarea>
+<p><code>T</code> is a placeholder for a type. When you write <code>Box[int]</code>, every <code>T</code> in the class means <code>int</code>; with <code>Box[str]</code>, it means <code>str</code>. The type checking is still complete: <code>a.get()</code> is known to be an <code>int</code>, and <code>new Box[int]("hi")</code> is a compile error.</p>
+<p>You always write the type argument when creating an object: <code>new Box[int](5)</code>, not <code>new Box(5)</code>.</p>
+
+<h2>Several type parameters</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Pair[A, B]:
+    first: A
+    second: B
+    def init(self, a: A, b: B):
+        self.first = a
+        self.second = b
+
+class Main:
+    static def minMax(xs: List[int]) -> Pair[int, int]:
+        lo = xs[0]
+        hi = xs[0]
+        for x in xs:
+            lo = lo.min(x)
+            hi = hi.max(x)
+        return new Pair[int, int](lo, hi)
+
+    static def main():
+        p = new Pair[str, int]("answer", 42)
+        print(p.first, p.second)
+        r = Main.minMax([7, 2, 9, 4])
+        print("min", r.first, "max", r.second)
+        nested = new Pair[str, List[int]]("evens", [2, 4, 6])
+        print(nested.first, nested.second.size())
+</textarea>
+<p>A <code>Pair</code> is a handy way for a method to return two values. Type arguments can be any type at all, including other generic types like <code>List[int]</code>.</p>
+
+<h2>Building a stack</h2>
+<p>A <dfn>stack</dfn> is a collection where you add and remove at the same end, like a pile of plates: the last thing pushed is the first popped. Here's a generic stack built on a list:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Stack[T]:
+    private items: List[T]
+
+    def init(self):
+        self.items = new List[T]()
+
+    def push(self, x: T):
+        self.items.add(x)
+
+    def pop(self) -> T:
+        return self.items.pop()
+
+    def peek(self) -> T:
+        return self.items[self.items.size() - 1]
+
+    def isEmpty(self) -> bool:
+        return self.items.isEmpty()
+
+class Main:
+    static def balanced(s: str) -> bool:
+        st = new Stack[str]()
+        for i in range(s.length()):
+            c = s.charAt(i)
+            if c == "(" or c == "[":
+                st.push(c)
+            elif c == ")" or c == "]":
+                if st.isEmpty():
+                    return false
+                open = st.pop()
+                if (c == ")" and open != "(") or (c == "]" and open != "["):
+                    return false
+        return st.isEmpty()
+
+    static def main():
+        for s in ["(a[b]c)", "([)]", "((", "[x](y)"]:
+            print(s, Main.balanced(s))
+</textarea>
+<p>Checking brackets is a classic stack job: every closing bracket must match the most recent unmatched opening one. Compilers (including Quill's) do exactly this.</p>
+
+<h2>Your own growable list</h2>
+<p>How does <code>List</code> grow when it's built on a fixed-size <code>Array</code>? It keeps an array with spare room, and when that fills up, it makes a bigger array and copies everything across. Let's build one, and make it work with indexing and <code>for</code> loops too:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Vec[T]:
+    private data: Array[T]
+    private count: int
+
+    def init(self):
+        self.data = new Array[T](4)
+
+    def add(self, x: T):
+        if self.count == self.data.length:
+            bigger = new Array[T](self.data.length * 2)
+            for i in range(self.count):
+                bigger[i] = self.data[i]
+            self.data = bigger
+            print("  (grew to", self.data.length, "slots)")
+        self.data[self.count] = x
+        self.count += 1
+
+    def size(self) -> int:
+        return self.count
+
+    def get(self, i: int) -> T:
+        if i < 0 or i >= self.count:
+            throw new Error("index " + str(i) + " out of range")
+        return self.data[i]
+
+    def set(self, i: int, x: T):
+        if i < 0 or i >= self.count:
+            throw new Error("index " + str(i) + " out of range")
+        self.data[i] = x
+
+class Main:
+    static def main():
+        v = new Vec[str]()
+        for w in "one two three four five six".split(" "):
+            v.add(w)
+        v[0] = "ONE"              # calls v.set(0, "ONE")
+        print(v[1], v.size())     # calls v.get(1)
+        for w in v:               # works because Vec has size() and get(i)
+            print(w)
+</textarea>
+<p>Two pieces of Quill magic made this feel built in:</p>
+<ul>
+<li><strong>Indexing:</strong> on any class, <code>x[i]</code> calls <code>x.get(i)</code> and <code>x[i] = v</code> calls <code>x.set(i, v)</code>.</li>
+<li><strong>for loops:</strong> <code>for item in x</code> works on any class with <code>size()</code> and <code>get(i)</code>.</li>
+</ul>
+<p>(<code>throw new Error(...)</code> reports a problem; it's the subject of the next part of the course.) Doubling the size each time means copies are rare. That's exactly the strategy the real <code>List</code> uses.</p>
+
+<h2>How generics work in Quill</h2>
+<p>Each different instantiation (<code>Box[int]</code>, <code>Box[str]</code>) becomes its own class, generated by the compiler as if you'd written it out by hand with <code>T</code> replaced. This has some consequences:</p>
+<ul>
+<li><strong>It's fast.</strong> A <code>Box[int]</code> stores a real 64-bit int, with no wrapping or conversion.</li>
+<li><strong>Each one is checked separately.</strong> A generic method that uses <code>&lt;</code> on <code>T</code> compiles for <code>Box[int]</code> but fails for a <code>T</code> that can't be compared. All methods are checked, even ones you never call.</li>
+<li><strong>They're separate types.</strong> A <code>Box[Dog]</code> is not a <code>Box[Animal]</code>, even though a Dog is an Animal.</li>
+</ul>
+<p>A few things aren't supported yet: generic methods on non-generic classes, static calls on a generic class (<code>Box[int].make()</code>), and inferring the type argument in <code>new Box(5)</code>.</p>
+<div class="quiz"><p>Which line is a compile error?</p>
+<button>b = new Box[float](2)</button><button data-correct>b = new Box(2)</button><button>b = new Box[List[int]]([1])</button>
+<p class="why">The type argument must always be written. <code>new Box[float](2)</code> is fine: the int 2 widens to a float.</p></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write a generic <code>Queue[T]</code> (first in, first out) with <code>enqueue</code>, <code>dequeue</code> and <code>isEmpty</code>, using a <code>List[T]</code> inside. Test it with strings.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Queue[T]:
+    private items: List[T]
+    def init(self):
+        self.items = new List[T]()
+    def enqueue(self, x: T):
+        self.items.add(x)
+    def dequeue(self) -> T:
+        return self.items.removeAt(0)
+    def isEmpty(self) -> bool:
+        return self.items.isEmpty()
+
+class Main:
+    static def main():
+        q = new Queue[str]()
+        q.enqueue("first")
+        q.enqueue("second")
+        q.enqueue("third")
+        while not q.isEmpty():
+            print(q.dequeue())
+</textarea></details></li>
+<li><p>Add a method <code>largest() -&gt; T</code> to a generic <code>Bag[T]</code> class that holds a <code>List[T]</code>, using <code>&lt;</code> to compare. Use it with ints and strings. (What happens if you try <code>Bag[bool]</code>?)</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Bag[T]:
+    items: List[T]
+    def init(self, items: List[T]):
+        self.items = items
+    def largest(self) -> T:
+        best = self.items[0]
+        for x in self.items:
+            if best < x:
+                best = x
+        return best
+
+class Main:
+    static def main():
+        print(new Bag[int]([3, 9, 4]).largest())
+        print(new Bag[str](["pear", "fig", "plum"]).largest())
+</textarea>
+<p><code>Bag[bool]</code> fails to compile, because Quill checks every instantiation and <code>&lt;</code> isn't defined for <code>bool</code>.</p></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does <code>T</code> mean in <code>class Box[T]</code>?</summary><p>A type parameter: a placeholder replaced by a real type when you write <code>Box[int]</code>, <code>Box[str]</code> and so on.</p></details>
+<details><summary>What does your class need so that <code>for x in obj</code> works?</summary><p><code>size()</code> and <code>get(i)</code> methods.</p></details>
+<details><summary>Is a <code>Box[Dog]</code> usable where a <code>Box[Animal]</code> is expected?</summary><p>No. Each instantiation is its own separate class.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>class Name[T, U]</code> declares type parameters; <code>new Name[int, str](...)</code> instantiates them.</li>
+<li>Generic code is fully type-checked per instantiation, and compiled into separate, fast classes.</li>
+<li><code>get</code>/<code>set</code> enable indexing, and <code>size</code>/<code>get</code> enable <code>for</code> loops in your own classes.</li>
+<li>Growable lists double a fixed array when it fills up.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

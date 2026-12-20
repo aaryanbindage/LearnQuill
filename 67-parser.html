@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build a language 2: the parser</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="67-parser">
+<main><article>
+<h1>Build a language 2: the parser</h1>
+<p class="lede">The lexer gave us a flat list of tokens. But <code>1 + 2 * 3</code> isn't flat: the multiplication belongs together, and happens first. The parser recovers that hidden structure and builds a <dfn>syntax tree</dfn>. You'll write one with recursive descent, the technique from lesson 61's JSON parser, now with operator precedence.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Represent programs as abstract syntax trees (ASTs).</li>
+<li>Write a grammar with precedence levels and associativity.</li>
+<li>Turn each grammar rule into a parsing method.</li>
+<li>Parse calls, indexing, lists and unary operators.</li>
+<li>Produce clear syntax errors.</li>
+</ul><p class="time">About 65 minutes.</p></section>
+
+<h2>Trees, not text</h2>
+<p>Here is <code>2 * (3 + 4) - f(x)</code> as a tree. Each operator is a node whose children are its operands; numbers and names are leaves. The parentheses are gone: the tree's shape says what they said.</p>
+<pre>-
+├─ *
+│  ├─ 2
+│  └─ +
+│     ├─ 3
+│     └─ 4
+└─ call
+   ├─ f
+   └─ x</pre>
+<p>An interpreter can evaluate this tree from the bottom up: 3 + 4, then 2 × 7, then subtract the result of calling f. Once the tree exists, the order of operations is never in question again.</p>
+
+<h2>The node classes</h2>
+<p>One class per kind of expression, all subclasses of <code>Expr</code> (a composite, lesson 53). Each node knows its <code>label</code> and its children (<code>kids</code>), and the base class uses those to print itself, either on one line in prefix form like <code>(* 2 (+ 3 4))</code> or as a drawn tree. Every node keeps its line number for error messages later.</p>
+<textarea class="code" data-lang="quill" data-module="lexer.ql">
+class Token:
+    kind: str                # "num" "str" "id" "kw" "op" "nl" "eof"
+    text: str
+    line: int
+    def init(self, kind: str, text: str, line: int):
+        self.kind = kind
+        self.text = text
+        self.line = line
+    def toString(self) -&gt; str:
+        if self.kind == "nl" or self.kind == "eof":
+            return self.kind
+        return self.kind + ":" + self.text
+
+class PipError &lt; Error:
+    line: int
+    def init(self, line: int, msg: str):
+        super.init("line " + str(line) + ": " + msg)
+        self.line = line
+
+class Lexer:
+    src: str
+    pos: int
+    line: int
+    depth: int               # open ( and [ : newlines inside them don't end statements
+    tokens: List[Token]
+    keywords: Set[str]
+
+    def init(self, src: str):
+        self.src = src
+        self.line = 1
+        self.tokens = new List[Token]()
+        self.keywords = new Set[str]()
+        for k in ["let", "fn", "return", "if", "else", "while", "print", "true", "false", "nil", "and", "or", "not"]:
+            self.keywords.add(k)
+
+    static def isDigit(c: str) -&gt; bool:
+        return c != "" and c.byteAt(0) &gt;= 48 and c.byteAt(0) &lt;= 57
+
+    static def isAlpha(c: str) -&gt; bool:
+        if c == "":
+            return false
+        b = c.byteAt(0)
+        return (b &gt;= 65 and b &lt;= 90) or (b &gt;= 97 and b &lt;= 122) or b == 95
+
+    def peek(self, ahead: int) -&gt; str:
+        i = self.pos + ahead
+        if i &gt;= self.src.length():
+            return ""
+        return self.src.charAt(i)
+
+    def add(self, kind: str, text: str):
+        self.tokens.add(new Token(kind, text, self.line))
+
+    def endLine(self):
+        if self.depth == 0 and not self.tokens.isEmpty() and self.tokens[self.tokens.size() - 1].kind != "nl":
+            self.add("nl", "")
+
+    def tokenize(self) -&gt; List[Token]:
+        while self.pos &lt; self.src.length():
+            c = self.peek(0)
+            if c == " " or c == "\t" or c == "\r":
+                self.pos += 1
+            elif c == "#":
+                while self.pos &lt; self.src.length() and self.peek(0) != "\n":
+                    self.pos += 1
+            elif c == "\n":
+                self.endLine()
+                self.line += 1
+                self.pos += 1
+            elif Lexer.isDigit(c):
+                start = self.pos
+                while Lexer.isDigit(self.peek(0)):
+                    self.pos += 1
+                if self.peek(0) == "." and Lexer.isDigit(self.peek(1)):
+                    self.pos += 1
+                    while Lexer.isDigit(self.peek(0)):
+                        self.pos += 1
+                self.add("num", self.src.substring(start, self.pos))
+            elif Lexer.isAlpha(c):
+                start = self.pos
+                while Lexer.isAlpha(self.peek(0)) or Lexer.isDigit(self.peek(0)):
+                    self.pos += 1
+                word = self.src.substring(start, self.pos)
+                if self.keywords.has(word):
+                    self.add("kw", word)
+                else:
+                    self.add("id", word)
+            elif c == "\"":
+                self.pos += 1
+                start = self.pos
+                while self.peek(0) != "\"":
+                    if self.peek(0) == "" or self.peek(0) == "\n":
+                        throw new PipError(self.line, "unterminated string")
+                    self.pos += 1
+                self.add("str", self.src.substring(start, self.pos))
+                self.pos += 1
+            else:
+                two = c + self.peek(1)
+                if two == "==" or two == "!=" or two == "&lt;=" or two == "&gt;=":
+                    self.add("op", two)
+                    self.pos += 2
+                elif "+-*/%&lt;&gt;=(){}[],".contains(c):
+                    if c == "(" or c == "[":
+                        self.depth += 1
+                    elif (c == ")" or c == "]") and self.depth &gt; 0:
+                        self.depth -= 1
+                    self.add("op", c)
+                    self.pos += 1
+                else:
+                    throw new PipError(self.line, "unexpected character '" + c + "'")
+        self.endLine()
+        self.add("eof", "")
+        return self.tokens
+</textarea>
+<textarea class="code" data-lang="quill" data-module="exprast.ql">
+bring lexer
+
+abstract class Expr:
+    line: int
+    abstract def label(self) -&gt; str
+    def kids(self) -&gt; List[Expr]:            # children, for printing the tree
+        return new List[Expr]()
+
+    def show(self) -&gt; str:                   # one line: (op left right)
+        ks = self.kids()
+        if ks.isEmpty():
+            return self.label()
+        parts = new List[str]()
+        parts.add(self.label())
+        for k in ks:
+            parts.add(k.show())
+        return "(" + " ".join(parts) + ")"
+
+    def draw(self, prefix: str, last: bool, top: bool) -&gt; str:   # a drawn tree
+        s = ""
+        child = prefix
+        if top:
+            s = self.label() + "\n"
+        else:
+            if last:
+                s = prefix + "└─ " + self.label() + "\n"
+                child = prefix + "   "
+            else:
+                s = prefix + "├─ " + self.label() + "\n"
+                child = prefix + "│  "
+        ks = self.kids()
+        for i in range(ks.size()):
+            s += ks[i].draw(child, i == ks.size() - 1, false)
+        return s
+
+class Num &lt; Expr:
+    value: float
+    def init(self, line: int, v: float):
+        self.line = line
+        self.value = v
+    def label(self) -&gt; str:
+        if self.value == self.value.floor():
+            return str(self.value.floor())
+        return str(self.value)
+
+class Str &lt; Expr:
+    value: str
+    def init(self, line: int, v: str):
+        self.line = line
+        self.value = v
+    def label(self) -&gt; str:
+        return "\"" + self.value + "\""
+
+class Lit &lt; Expr:
+    word: str
+    def init(self, line: int, w: str):
+        self.line = line
+        self.word = w
+    def label(self) -&gt; str:
+        return self.word
+
+class Var &lt; Expr:
+    name: str
+    def init(self, line: int, name: str):
+        self.line = line
+        self.name = name
+    def label(self) -&gt; str:
+        return self.name
+
+class Unary &lt; Expr:
+    op: str
+    e: Expr
+    def init(self, line: int, op: str, e: Expr):
+        self.line = line
+        self.op = op
+        self.e = e
+    def label(self) -&gt; str:
+        return self.op
+    def kids(self) -&gt; List[Expr]:
+        return [self.e]
+
+class Binary &lt; Expr:
+    op: str
+    l: Expr
+    r: Expr
+    def init(self, line: int, op: str, l: Expr, r: Expr):
+        self.line = line
+        self.op = op
+        self.l = l
+        self.r = r
+    def label(self) -&gt; str:
+        return self.op
+    def kids(self) -&gt; List[Expr]:
+        return [self.l, self.r]
+
+class Call &lt; Expr:
+    callee: Expr
+    args: List[Expr]
+    def init(self, line: int, callee: Expr, args: List[Expr]):
+        self.line = line
+        self.callee = callee
+        self.args = args
+    def label(self) -&gt; str:
+        return "call"
+    def kids(self) -&gt; List[Expr]:
+        out = [self.callee]
+        for a in self.args:
+            out.add(a)
+        return out
+
+class Index &lt; Expr:
+    target: Expr
+    index: Expr
+    def init(self, line: int, t: Expr, i: Expr):
+        self.line = line
+        self.target = t
+        self.index = i
+    def label(self) -&gt; str:
+        return "index"
+    def kids(self) -&gt; List[Expr]:
+        return [self.target, self.index]
+
+class ListLit &lt; Expr:
+    items: List[Expr]
+    def init(self, line: int, items: List[Expr]):
+        self.line = line
+        self.items = items
+    def label(self) -&gt; str:
+        return "list"
+    def kids(self) -&gt; List[Expr]:
+        return self.items.copy()
+</textarea>
+
+<h2>A grammar with precedence</h2>
+<p>A grammar lists the shapes an expression can take. We handle precedence by giving each precedence level its own rule, from loosest-binding to tightest. Each rule is built from the next tighter one:</p>
+<textarea class="code" data-lang="text">
+expression → or
+or         → and ( "or" and )*
+and        → equality ( "and" equality )*
+equality   → comparison ( ( "==" | "!=" ) comparison )*
+comparison → term ( ( "<" | "<=" | ">" | ">=" ) term )*
+term       → factor ( ( "+" | "-" ) factor )*
+factor     → unary ( ( "*" | "/" | "%" ) unary )*
+unary      → ( "-" | "not" ) unary  |  call
+call       → primary ( "(" arguments? ")" | "[" expression "]" )*
+primary    → NUMBER | STRING | NAME | "true" | "false" | "nil"
+           | "(" expression ")" | "[" ( expression ( "," expression )* )? "]"
+</textarea>
+<p>Read <code>term → factor ( ( "+" | "-" ) factor )*</code> as: a term is a factor, followed by any number of “plus or minus, then another factor”. Because <code>term</code> is built out of <code>factor</code>s, a <code>*</code> inside a factor gets grouped before the <code>+</code> ever sees it. That's precedence, for free, from the grammar's shape.</p>
+
+<h2>The parser</h2>
+<p>Each grammar rule becomes one method. <code>*</code> (repetition) becomes a <code>while</code> loop; <code>|</code> (choice) becomes <code>if</code>; a reference to another rule becomes a call. The helper methods (<code>peek</code>, <code>advance</code>, <code>check</code>, <code>match</code>, <code>expect</code>) are the same tools as lesson 61's scanner, but over tokens instead of characters.</p>
+<textarea class="code" data-lang="quill" data-module="exprparser.ql">
+bring lexer
+bring exprast
+
+class Parser:
+    toks: List[Token]
+    pos: int
+    def init(self, toks: List[Token]):
+        self.toks = toks
+
+    def peek(self) -&gt; Token:
+        return self.toks[self.pos]
+    def advance(self) -&gt; Token:
+        t = self.toks[self.pos]
+        if t.kind != "eof":
+            self.pos += 1
+        return t
+    def check(self, text: str) -&gt; bool:
+        t = self.peek()
+        return (t.kind == "op" or t.kind == "kw") and t.text == text
+    def match(self, text: str) -&gt; bool:
+        if self.check(text):
+            self.advance()
+            return true
+        return false
+    def expect(self, text: str, what: str) -&gt; Token:
+        if not self.check(text):
+            self.fail("expected " + what)
+        return self.advance()
+    def fail(self, msg: str):
+        t = self.peek()
+        found = "'" + t.text + "'"
+        if t.kind == "nl":
+            found = "end of line"
+        elif t.kind == "eof":
+            found = "end of input"
+        throw new PipError(t.line, msg + ", found " + found)
+    def skipLines(self):
+        while self.peek().kind == "nl":
+            self.advance()
+
+    def parseAll(self) -&gt; Expr:              # one expression, then the end
+        e = self.expression()
+        while self.peek().kind == "nl":
+            self.advance()
+        if self.peek().kind != "eof":
+            self.fail("unexpected text after the expression")
+        return e
+
+    # ---------- expressions, lowest precedence first ----------
+    def expression(self) -&gt; Expr:
+        return self.orExpr()
+
+    def orExpr(self) -&gt; Expr:
+        e = self.andExpr()
+        while self.check("or"):
+            t = self.advance()
+            e = new Binary(t.line, "or", e, self.andExpr())
+        return e
+
+    def andExpr(self) -&gt; Expr:
+        e = self.equality()
+        while self.check("and"):
+            t = self.advance()
+            e = new Binary(t.line, "and", e, self.equality())
+        return e
+
+    def equality(self) -&gt; Expr:
+        e = self.comparison()
+        while self.check("==") or self.check("!="):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.comparison())
+        return e
+
+    def comparison(self) -&gt; Expr:
+        e = self.term()
+        while self.check("&lt;") or self.check("&lt;=") or self.check("&gt;") or self.check("&gt;="):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.term())
+        return e
+
+    def term(self) -&gt; Expr:
+        e = self.factor()
+        while self.check("+") or self.check("-"):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.factor())
+        return e
+
+    def factor(self) -&gt; Expr:
+        e = self.unary()
+        while self.check("*") or self.check("/") or self.check("%"):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.unary())
+        return e
+
+    def unary(self) -&gt; Expr:
+        if self.check("-") or self.check("not"):
+            t = self.advance()
+            return new Unary(t.line, t.text, self.unary())
+        return self.call()
+
+    def call(self) -&gt; Expr:
+        e = self.primary()
+        while true:
+            if self.check("("):
+                t = self.advance()
+                args = new List[Expr]()
+                if not self.check(")"):
+                    while true:
+                        args.add(self.expression())
+                        if not self.match(","):
+                            break
+                self.expect(")", "')' after arguments")
+                e = new Call(t.line, e, args)
+            elif self.check("["):
+                t = self.advance()
+                i = self.expression()
+                self.expect("]", "']'")
+                e = new Index(t.line, e, i)
+            else:
+                return e
+
+    def primary(self) -&gt; Expr:
+        t = self.peek()
+        if t.kind == "num":
+            self.advance()
+            return new Num(t.line, t.text.toFloat())
+        if t.kind == "str":
+            self.advance()
+            return new Str(t.line, t.text)
+        if t.kind == "id":
+            self.advance()
+            return new Var(t.line, t.text)
+        if self.match("true") or self.match("false") or self.match("nil"):
+            return new Lit(t.line, t.text)
+        if self.match("("):
+            e = self.expression()
+            self.expect(")", "')'")
+            return e
+        if self.match("["):
+            items = new List[Expr]()
+            if not self.check("]"):
+                while true:
+                    items.add(self.expression())
+                    if not self.match(","):
+                        break
+            self.expect("]", "']'")
+            return new ListLit(t.line, items)
+        self.fail("expected a value")
+        return null
+</textarea>
+
+<h2>Watching it work</h2>
+<textarea class="code" data-lang="quill" data-run>
+bring exprparser
+
+class Main:
+    static def main():
+        for src in ["1 + 2 * 3", "(1 + 2) * 3", "8 - 3 - 2", "-x * -(y + 1)", "a < b and not c or d == 2", "f(1, g(2))[0] + [1, 2][1]"]:
+            e = new Parser(new Lexer(src).tokenize()).parseAll()
+            print(src.padRight(28, " "), e.show())
+</textarea>
+<p>Check each line against your intuition. <code>1 + 2 * 3</code> puts <code>*</code> deeper (it happens first). <code>and</code> binds tighter than <code>or</code>, just like <code>*</code> and <code>+</code>. And look at <code>8 - 3 - 2</code>:</p>
+
+<h3>Associativity</h3>
+<p><code>8 - 3 - 2</code> must mean <code>(8 - 3) - 2 = 3</code>, not <code>8 - (3 - 2) = 7</code>. Operators that group from the left are <dfn>left-associative</dfn>. The <code>while</code> loop gives us that: each new operator takes everything built so far as its <em>left</em> child. Unary minus, by contrast, calls <code>unary</code> recursively, so <code>- - x</code> nests to the right, which is what you want for prefix operators.</p>
+
+<div class="quiz"><p>In this grammar, why does <code>*</code> bind tighter than <code>+</code>?</p>
+<button>The parser checks for <code>*</code> first</button><button data-correct><code>term</code> (for <code>+</code>) is built from <code>factor</code>s (for <code>*</code>), so multiplications are complete before additions combine them</button><button>The lexer orders the tokens</button>
+<p class="why">Precedence comes from which rule calls which. Tighter operators live deeper in the chain.</p></div>
+
+<h3>Drawing the tree</h3>
+<textarea class="code" data-lang="quill" data-run>
+bring exprparser
+
+class Main:
+    static def main():
+        src = "total + price * (1 - discount) > limit"
+        print(src)
+        print(new Parser(new Lexer(src).tokenize()).parseAll().draw("", true, true))
+</textarea>
+
+<h2>Postfix: calls and indexing</h2>
+<p>Calls and indexes come <em>after</em> the thing they apply to, and can chain: <code>f(1)(2)</code>, <code>grid[y][x]</code>, <code>make()[0]</code>. The <code>call</code> method parses a primary, then loops, wrapping the result each time it sees <code>(</code> or <code>[</code>. Because it sits just above <code>primary</code>, it binds tighter than any operator: <code>-xs[0]</code> negates the element, not the list.</p>
+
+<h2>Syntax errors</h2>
+<p>When the next token doesn't fit any rule, the parser stops with a message saying what it expected and what it found. Because tokens carry line numbers, so do the errors:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring exprparser
+
+class Main:
+    static def main():
+        for bad in ["1 +", "(1 + 2", "1 2", "f(1,)", "* 3", "[1, 2\n, 3] + (4\n"]:
+            try:
+                new Parser(new Lexer(bad).tokenize()).parseAll()
+                print("parsed:", bad)
+            catch PipError as e:
+                print(bad.replace("\n", "\\n").padRight(16, " "), e.message)
+</textarea>
+<div class="callout"><span class="label">Error recovery</span><p>Our parser stops at the first error. Real compilers try to <em>recover</em>: skip ahead to the next line or <code>}</code>, note the error, and keep parsing, so you see several errors per compile. It's fiddly; stopping at the first is fine for Pip.</p></div>
+
+<h2>Other parsing techniques</h2>
+<ul>
+<li><strong>Pratt parsing</strong> (precedence climbing) handles all binary operators in one loop driven by a precedence table, instead of one method per level. It's compact and popular in hand-written compilers.</li>
+<li><strong>Parser generators</strong> (yacc, bison, ANTLR) build parsers from a grammar file automatically.</li>
+<li><strong>Recursive descent</strong>, what you've written, is used by Quill, GCC, Clang, Go and many others, because it's straightforward and gives good error messages.</li>
+</ul>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Writing <code>term → term "+" factor</code> directly as code: the method calls itself forever (left recursion). Use a loop instead.</li>
+<li>Forgetting to check for leftover tokens after the expression (<code>1 2</code> would silently parse as <code>1</code>).</li>
+<li>Putting <code>not</code> at the wrong precedence. Compare how <code>not a == b</code> parses with how you expect.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add a power operator <code>^</code> that binds tighter than <code>*</code> and is <em>right</em>-associative: <code>2 ^ 3 ^ 2</code> should parse as <code>(^ 2 (^ 3 2))</code>. (Hint: a new rule between <code>unary</code> and <code>call</code>, which calls itself for its right side instead of looping. The lexer needs to accept <code>^</code> too.)</p></li>
+<li><p>Write <code>count(e)</code>, which returns the number of nodes in a tree, and <code>depth(e)</code>, its height. Compare the depths of <code>1 + 2 + 3 + 4</code>, <code>1 + (2 + (3 + 4))</code> and <code>(1 + 2) + (3 + 4)</code>: same sum, different shapes.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring exprparser
+
+class Main:
+    static def depth(e: Expr) -> int:
+        d = 0
+        for k in e.kids():
+            d = d.max(Main.depth(k))
+        return d + 1
+
+    static def main():
+        for src in ["1 + 2 + 3 + 4", "1 + (2 + (3 + 4))", "(1 + 2) + (3 + 4)"]:
+            print(src, "depth", Main.depth(new Parser(new Lexer(src).tokenize()).parseAll()))
+</textarea></details></li>
+<li><p>Add a conditional expression <code>a if cond else b</code> at the lowest precedence.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What does an AST leave out compared with the source text?</summary><p>Parentheses, spaces, comments, and other details that the tree's shape makes unnecessary.</p></details>
+<details><summary>How does the grammar encode precedence?</summary><p>One rule per level, each built from the next tighter level.</p></details>
+<details><summary>What gives left associativity in recursive descent?</summary><p>A loop that makes each new operator's left child the tree built so far.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>A parser turns tokens into a tree that captures structure.</li>
+<li>Grammar rules become methods; repetition becomes loops.</li>
+<li>Precedence comes from rule nesting; associativity from loops vs recursion.</li>
+<li>Next: make the tree do something, with an interpreter.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

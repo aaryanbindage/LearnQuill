@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lists and arrays</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="13-lists">
+<main><article>
+<h1>Lists and arrays</h1>
+<p class="lede">Most programs deal with many things at once: all the scores in a game, every word in a book, the items in a basket. A list holds any number of values in order, and you can loop over them, search them, add to them and take away from them.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Create lists with <code>new List[T]()</code> and with literals like <code>[1, 2, 3]</code>.</li>
+<li>Read and change elements by index, and add, insert and remove them.</li>
+<li>Loop over a list with <code>for</code>, and over its indexes.</li>
+<li>Use the classic list patterns: sum, maximum, search, filter.</li>
+<li>Meet <code>Array[T]</code>, the fixed-size array lists are built on.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>Making a list</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        scores = new List[int]()
+        scores.add(72)
+        scores.add(95)
+        scores.add(64)
+        print("count:", scores.size())
+        print("first:", scores[0], "last:", scores[scores.size() - 1])
+
+        names = ["Ada", "Grace", "Linus"]     # a list literal
+        print(names[1], len(names))
+</textarea>
+<p><code>List[int]</code> means “a list of ints”. The type in square brackets says what the list holds, and Quill checks it: you can't add a string to a <code>List[int]</code>. A <dfn>list literal</dfn> like <code>["Ada", "Grace", "Linus"]</code> creates a list and fills it in one go; Quill works out the element type from the values.</p>
+<p>Elements are numbered from 0, just like characters in a string. <code>xs[i]</code> reads element <code>i</code>, and <code>xs.size()</code> (or <code>len(xs)</code>) is the count.</p>
+<div class="callout"><span class="label">An empty literal needs a type</span>
+<p><code>xs = []</code> is an error: Quill can't tell what the list will hold. Declare it: <code>xs: List[str] = []</code>.</p></div>
+
+<h2>Changing a list</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def show(xs: List[str]):
+        print("[" + ", ".join(xs) + "]")
+
+    static def main():
+        todo = ["shop", "cook", "eat"]
+        Main.show(todo)
+        todo[1] = "bake"             # replace an element
+        Main.show(todo)
+        todo.insert(0, "plan")       # insert before index 0
+        Main.show(todo)
+        todo.add("nap")              # add at the end
+        Main.show(todo)
+        done = todo.removeAt(0)      # remove (and get back) element 0
+        print("removed", done)
+        last = todo.pop()            # remove the last element
+        print("popped", last)
+        Main.show(todo)
+        print(todo.contains("eat"), todo.indexOf("eat"), todo.indexOf("swim"))
+</textarea>
+<table>
+<tr><th>Method</th><th>Does</th></tr>
+<tr><td><code>add(x)</code></td><td>append to the end</td></tr>
+<tr><td><code>xs[i]</code>, <code>get(i)</code></td><td>read element <code>i</code></td></tr>
+<tr><td><code>xs[i] = x</code>, <code>set(i, x)</code></td><td>replace element <code>i</code></td></tr>
+<tr><td><code>insert(i, x)</code></td><td>insert before position <code>i</code></td></tr>
+<tr><td><code>removeAt(i)</code>, <code>pop()</code></td><td>remove and return element <code>i</code> / the last one</td></tr>
+<tr><td><code>size()</code>, <code>isEmpty()</code>, <code>clear()</code></td><td>count, test for empty, remove all</td></tr>
+<tr><td><code>contains(x)</code>, <code>indexOf(x)</code></td><td>search (<code>indexOf</code> gives -1 when absent)</td></tr>
+</table>
+<p>Printing a list directly shows only its type and memory address, not its contents, so this example uses a small <code>show</code> helper. For a list of strings, <code>", ".join(xs)</code> does the work.</p>
+
+<h3>Going out of range</h3>
+<p>Using an index that doesn't exist stops the program:</p>
+<textarea class="code" data-lang="quill" data-run data-expect="crash">
+class Main:
+    static def main():
+        xs = [10, 20, 30]
+        print(xs[3])      # indexes are 0, 1, 2
+</textarea>
+
+<h2>Looping over a list</h2>
+<p><code>for x in xs:</code> visits each element in order. When you also need the position, loop over the indexes instead:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        fruit = ["apple", "banana", "cherry"]
+        for f in fruit:
+            print("I like", f)
+        for i in range(fruit.size()):
+            print(i + 1, fruit[i])
+</textarea>
+
+<h2>Classic list patterns</h2>
+<p>These few shapes cover a huge amount of real programming. Learn them well.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        temps = [12.5, 15.0, 9.5, 18.0, 14.5, 11.0, 16.5]
+
+        # sum and average
+        total = 0.0
+        for t in temps:
+            total += t
+        print("average:", total / temps.size())
+
+        # maximum (keep the best so far)
+        hottest = temps[0]
+        for t in temps:
+            if t > hottest:
+                hottest = t
+        print("hottest:", hottest)
+
+        # search: find the position of the first value below 10
+        found = -1
+        for i in range(temps.size()):
+            if temps[i] < 10.0:
+                found = i
+                break
+        print("first cold day:", found)
+
+        # filter: build a new list of matching values
+        warm = new List[float]()
+        for t in temps:
+            if t >= 15.0:
+                warm.add(t)
+        print("warm days:", warm.size())
+
+        # transform: build a new list from every value
+        labels = new List[str]()
+        for t in warm:
+            labels.add(str(t) + "C")
+        print(", ".join(labels))
+</textarea>
+<div class="try"><span class="label">Try it</span><ol>
+<li>Add the minimum temperature.</li>
+<li>Count how many days were above the average (you'll need the average first, then a second loop).</li>
+</ol></div>
+<p>Lists also have built-in shortcuts for some of these, such as <code>xs.min()</code> and <code>xs.max()</code>. You'll see them with sorting in Lesson 15.</p>
+
+<h2>Lists are objects</h2>
+<p>A list is an object, so variables hold references to it, exactly like the objects in Lesson 8. Two variables can share one list, and a method you pass a list to can change it:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def addBonus(scores: List[int], bonus: int):
+        for i in range(scores.size()):
+            scores[i] = scores[i] + bonus
+
+    static def main():
+        a = [1, 2, 3]
+        b = a
+        b.add(4)
+        print(a.size())            # 4: same list
+        Main.addBonus(a, 10)
+        print(a[0], a[3])
+        c = a.copy()               # a real, separate copy
+        c.add(99)
+        print(a.size(), c.size())
+</textarea>
+
+<h2>Lists of objects, lists of lists</h2>
+<p>A list can hold any type: your own classes, or even other lists.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Player:
+    name: str
+    score: int
+    def init(self, name: str, score: int):
+        self.name = name
+        self.score = score
+
+class Main:
+    static def main():
+        team = [new Player("Ana", 30), new Player("Ben", 45), new Player("Cy", 12)]
+        best = team[0]
+        for p in team:
+            if p.score > best.score:
+                best = p
+        print("top scorer:", best.name)
+
+        grid = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+        for row in grid:
+            line = ""
+            for v in row:
+                line += str(v) + " "
+            print(line)
+        print("centre:", grid[1][1])
+</textarea>
+
+<h2>Arrays</h2>
+<p><code>Array[T]</code> is a fixed-size block of elements. It's the building block <code>List</code> uses underneath. You choose its length when you create it, every element starts empty (0, 0.0, false or null), and it can never grow:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        squares = new Array[int](6)
+        for i in range(squares.length):
+            squares[i] = i * i
+        for s in squares:
+            print(s)
+        print("length:", squares.length)
+</textarea>
+<p>Note that an array's length is a field, <code>a.length</code>, not a method. In everyday code, prefer <code>List</code>; arrays matter when you build your own data structures (as in Lesson 16).</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Looping one step too far: the last index is <code>size() - 1</code>, so use <code>range(xs.size())</code>.</li>
+<li>Expecting <code>b = a</code> to copy a list. Use <code>a.copy()</code>.</li>
+<li>Removing items from a list while looping over its indexes forwards: the positions shift underneath you. Build a new filtered list instead, or loop backwards.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write <code>Main.join(xs: List[int]) -&gt; str</code> that turns <code>[1, 2, 3]</code> into the string <code>"[1, 2, 3]"</code>. You'll find it useful in the following lessons.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def join(xs: List[int]) -> str:
+        parts = new List[str]()
+        for x in xs:
+            parts.add(str(x))
+        return "[" + ", ".join(parts) + "]"
+
+    static def main():
+        print(Main.join([1, 2, 3]))
+        empty: List[int] = []
+        print(Main.join(empty))
+</textarea></details></li>
+<li><p>Write a method that returns a new list with the elements of a <code>List[int]</code> in reverse order (without using <code>reverse()</code>).</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def reversed(xs: List[int]) -> List[int]:
+        out = new List[int]()
+        i = xs.size() - 1
+        while i >= 0:
+            out.add(xs[i])
+            i -= 1
+        return out
+
+    static def main():
+        for x in Main.reversed([1, 2, 3, 4]):
+            print(x)
+</textarea></details></li>
+<li><p>Given a list of words, build a new list containing only the words longer than 4 letters, in upper case.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        words = "the quick brown fox jumps over the lazy dog".split(" ")
+        long = new List[str]()
+        for w in words:
+            if w.length() > 4:
+                long.add(w.upper())
+        print(", ".join(long))
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>How do you add to the end of a list, and remove from the end?</summary><p><code>xs.add(x)</code> and <code>xs.pop()</code>.</p></details>
+<details><summary>What does <code>xs.indexOf(v)</code> return if <code>v</code> isn't in the list?</summary><p><code>-1</code>.</p></details>
+<details><summary>What's the difference between <code>List</code> and <code>Array</code>?</summary><p>A <code>List</code> grows and shrinks; an <code>Array</code> has a fixed length chosen when it's created.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li><code>List[T]</code> holds values of one type in order; create with <code>new List[T]()</code> or <code>[a, b, c]</code>.</li>
+<li>Index from 0; <code>add</code>, <code>insert</code>, <code>removeAt</code>, <code>pop</code>, <code>contains</code>, <code>indexOf</code> and more.</li>
+<li><code>for x in xs</code> visits each element; loop over <code>range(xs.size())</code> when you need positions.</li>
+<li>Sum, max, search, filter and transform are the core patterns.</li>
+<li>Lists are shared by reference; <code>copy()</code> makes a separate list.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

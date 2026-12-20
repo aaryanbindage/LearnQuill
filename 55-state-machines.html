@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>State machines</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="55-state-machines">
+<main><article>
+<h1>State machines</h1>
+<p class="lede">A traffic light, a vending machine, a game character, a network connection, a text parser: each is always in one of a few <em>states</em>, and events move it from one state to another. Writing that down explicitly as a <dfn>state machine</dfn> turns tangled flags and nested ifs into something you can draw, read and test.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Recognise state-machine problems and draw their diagrams.</li>
+<li>Implement a machine with a transition table.</li>
+<li>Implement one with the state pattern: one class per state.</li>
+<li>Use a state machine to scan text, character by character.</li>
+</ul><p class="time">About 55 minutes.</p></section>
+
+<h2>The problem with flags</h2>
+<p>Here's a door modelled with booleans. Can it be locked and open at the same time? The types allow it, so somewhere a bug will produce it:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Door:
+    open: bool
+    locked: bool
+
+class Main:
+    static def main():
+        d = new Door()
+        d.open = true
+        d.locked = true            # nonsense, but nothing stops it
+        print("open:", d.open, "locked:", d.locked)
+</textarea>
+<p>Two booleans give four combinations, but a door really has three states: open, closed, locked. A state machine names exactly those, and lists which events are allowed in each.</p>
+<pre>             close              lock
+   ┌──────┐ ──────▶ ┌────────┐ ─────▶ ┌────────┐
+   │ OPEN │         │ CLOSED │        │ LOCKED │
+   └──────┘ ◀────── └────────┘ ◀───── └────────┘
+              open              unlock</pre>
+
+<h2>A transition table</h2>
+<p>The simplest implementation is data: a map from (state, event) to the next state. Anything not in the table is an illegal move.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Machine:
+    state: str
+    table: Map[str, str]
+
+    def init(self, start: str):
+        self.state = start
+        self.table = new Map[str, str]()
+
+    def allow(self, from: str, event: str, to: str):
+        self.table[from + "|" + event] = to
+
+    def fire(self, event: str) -> bool:
+        key = self.state + "|" + event
+        if not self.table.has(key):
+            print("  can't '" + event + "' while " + self.state)
+            return false
+        print("  " + self.state + " --" + event + "--> " + self.table[key])
+        self.state = self.table[key]
+        return true
+
+class Main:
+    static def main():
+        door = new Machine("closed")
+        door.allow("open", "close", "closed")
+        door.allow("closed", "open", "open")
+        door.allow("closed", "lock", "locked")
+        door.allow("locked", "unlock", "closed")
+        for e in ["open", "lock", "close", "lock", "open", "unlock", "open"]:
+            door.fire(e)
+        print("final state:", door.state)
+</textarea>
+<p>The whole behaviour is in four <code>allow</code> lines. You can print the table, draw it, load it from a file, or test every row. Locked-and-open simply cannot happen.</p>
+
+<div class="quiz"><p>A media player has states stopped, playing and paused. Which event should <em>not</em> be allowed from “stopped”?</p>
+<button>play</button><button data-correct>pause</button><button>both are fine</button>
+<p class="why">You can't pause something that isn't playing. In a table, you just don't add that row, and the machine refuses it.</p></div>
+
+<h2>Actions on transitions</h2>
+<p>Real machines <em>do</em> things when they change state. A vending machine counts money, and dispenses when there's enough. Here the state machine is written with a <code>when</code>-style method per state:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Vending:
+    state: str
+    credit: int
+    price: int
+
+    def init(self, price: int):
+        self.state = "idle"
+        self.price = price
+
+    def coin(self, cents: int):
+        if self.state == "idle" or self.state == "collecting":
+            self.credit += cents
+            self.state = "collecting"
+            if self.credit >= self.price:
+                self.state = "ready"
+            print("  inserted", cents, "- credit", self.credit, "-", self.state)
+        else:
+            print("  coin returned: machine is", self.state)
+
+    def push(self):
+        if self.state != "ready":
+            print("  insert", self.price - self.credit, "more cents")
+            return
+        change = self.credit - self.price
+        print("  *clunk* here's your drink, change", change)
+        self.credit = 0
+        self.state = "idle"
+
+    def cancel(self):
+        if self.credit > 0:
+            print("  refunding", self.credit)
+        self.credit = 0
+        self.state = "idle"
+
+class Main:
+    static def main():
+        v = new Vending(120)
+        v.push()
+        v.coin(50)
+        v.coin(50)
+        v.push()
+        v.coin(50)
+        v.coin(20)
+        v.push()
+        v.coin(100)
+        v.cancel()
+</textarea>
+
+<h2>The state pattern</h2>
+<p>When each state has a lot of behaviour, give each its own class implementing a common interface. The context object holds the current state and delegates to it; states decide the next state. Adding a state means adding a class.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Character:
+    state: State
+    hp: int
+    def init(self):
+        self.hp = 10
+        self.state = new Idle()
+    def handle(self, event: str):
+        nxt = self.state.on(self, event)
+        if nxt != null:
+            print("  " + self.state.name() + " -> " + nxt.name())
+            self.state = nxt
+
+interface State:
+    def on(self, c: Character, event: str) -> State
+    def name(self) -> str
+
+class Idle < State:
+    def on(self, c: Character, event: str) -> State:
+        if event == "see enemy":
+            return new Attacking()
+        if event == "hurt":
+            c.hp -= 3
+            return new Fleeing()
+        return null
+    def name(self) -> str:
+        return "idle"
+
+class Attacking < State:
+    def on(self, c: Character, event: str) -> State:
+        if event == "hurt":
+            c.hp -= 3
+            if c.hp < 5:
+                return new Fleeing()
+        if event == "enemy gone":
+            return new Idle()
+        return null
+    def name(self) -> str:
+        return "attacking"
+
+class Fleeing < State:
+    def on(self, c: Character, event: str) -> State:
+        if event == "safe":
+            c.hp = c.hp + 4
+            return new Idle()
+        return null
+    def name(self) -> str:
+        return "fleeing"
+
+class Main:
+    static def main():
+        guard = new Character()
+        for e in ["see enemy", "hurt", "hurt", "safe", "see enemy", "enemy gone"]:
+            print(e + ":")
+            guard.handle(e)
+        print("hp:", guard.hp, "state:", guard.state.name())
+</textarea>
+<p>Game AI, UI flows (“login → loading → dashboard”) and network protocols are commonly written this way.</p>
+
+<h2>Scanning text with a state machine</h2>
+<p>Splitting a CSV line on commas breaks when a field contains a comma inside quotes: <code>"Smith, Ann",42</code>. A state machine reading one character at a time handles it cleanly: either we're inside quotes or we aren't.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Csv:
+    static def split(line: str) -> List[str]:
+        fields = new List[str]()
+        cur = new List[str]()
+        quoted = false                     # the state
+        i = 0
+        while i < line.length():
+            c = line.charAt(i)
+            if quoted:
+                if c == "\"":
+                    if i + 1 < line.length() and line.charAt(i + 1) == "\"":
+                        cur.add("\"")      # "" inside quotes is a literal quote
+                        i += 1
+                    else:
+                        quoted = false
+                else:
+                    cur.add(c)
+            else:
+                if c == "\"":
+                    quoted = true
+                elif c == ",":
+                    fields.add("".join(cur))
+                    cur = new List[str]()
+                else:
+                    cur.add(c)
+            i += 1
+        fields.add("".join(cur))
+        return fields
+
+class Main:
+    static def main():
+        for line in ["ann,42,london", "\"Smith, Ann\",42,\"says \"\"hi\"\"\"", ",,"]:
+            parts = Csv.split(line)
+            print(parts.size(), "fields: [" + "] [".join(parts) + "]")
+</textarea>
+<p>This is the same idea as the lexer you'll write in lesson 66: compilers start by running a state machine over the source text.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Spreading state across several booleans that can contradict each other.</li>
+<li>Forgetting to handle an event in some state, silently ignoring it. Decide explicitly: ignore, refuse, or error.</li>
+<li>Mistyped state names in string-based machines. Keep them in one place, or use the state pattern so the compiler checks them.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Model a traffic light (red → green → yellow → red) with a transition table and a single “timer” event. Print ten steps.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        next = {"red" -> "green", "green" -> "yellow", "yellow" -> "red"}
+        s = "red"
+        for i in range(10):
+            print(i, s)
+            s = next[s]
+</textarea></details></li>
+<li><p>Write a machine that checks whether a string is a valid number like <code>-12.5</code>: optional sign, digits, optional dot followed by digits.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def valid(s: str) -> bool:
+        state = "start"
+        for i in range(s.length()):
+            c = s.charAt(i)
+            digit = c.byteAt(0) >= 48 and c.byteAt(0) <= 57
+            if state == "start" and (c == "-" or c == "+"):
+                state = "sign"
+            elif (state == "start" or state == "sign" or state == "int") and digit:
+                state = "int"
+            elif state == "int" and c == ".":
+                state = "dot"
+            elif (state == "dot" or state == "frac") and digit:
+                state = "frac"
+            else:
+                return false
+        return state == "int" or state == "frac"
+
+    static def main():
+        for s in ["42", "-12.5", "+3", "1.", ".5", "1.2.3", "", "-"]:
+            print(("'" + s + "'").padRight(8, " "), Main.valid(s))
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What three things define a state machine?</summary><p>Its states, the events, and the transitions (state + event → next state).</p></details>
+<details><summary>When would you choose the state pattern over a table?</summary><p>When each state has substantial behaviour of its own, not just a next state.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Name the real states instead of combining flags.</li>
+<li>Tables make machines data: easy to draw, check and test.</li>
+<li>The state pattern gives each state a class and its own behaviour.</li>
+<li>Character-by-character scanners are state machines.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

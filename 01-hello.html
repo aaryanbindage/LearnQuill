@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your first program</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="01-hello">
+<main><article>
+<h1>Your first program</h1>
+<p class="lede">Every Quill program has the same small frame around it. In this lesson you'll learn what each part of that frame means, print text and numbers, write comments, and meet your first error messages.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Understand the parts of a Quill program: <code>class Main</code> and <code>static def main()</code>.</li>
+<li>Print text and numbers with <code>print</code>.</li>
+<li>Use indentation to group lines into blocks.</li>
+<li>Write comments.</li>
+<li>Read and fix your first compile errors.</li>
+</ul><p class="time">About 30 minutes.</p></section>
+
+<h2>The smallest program</h2>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print("Hello, world!")
+</textarea>
+<p>Three lines. Let's take them one at a time.</p>
+<table>
+<tr><th>Line</th><th>What it means</th></tr>
+<tr><td><code>class Main:</code></td><td>Starts a <dfn>class</dfn> called <code>Main</code>. In Quill, all code lives inside classes. You'll make your own classes later; for now, just know that every program has one called <code>Main</code>.</td></tr>
+<tr><td><code>static def main():</code></td><td>Defines a <dfn>method</dfn> (a named piece of code) called <code>main</code>. <code>def</code> means “define”. The empty <code>()</code> means it takes no inputs. <code>static</code> means it belongs to the class itself; you'll see why that matters in Lesson 7.</td></tr>
+<tr><td><code>print("Hello, world!")</code></td><td>The actual work: print some text. This is a <dfn>statement</dfn>, one instruction.</td></tr>
+</table>
+<p>When the program starts, Quill looks for the class named <code>Main</code>, finds its <code>main</code> method, and runs the statements inside it from top to bottom. When it reaches the end of <code>main</code>, the program finishes.</p>
+
+<div class="callout"><span class="label">Copy the frame, focus on the inside</span>
+<p>For the next few lessons, every program starts with the same two lines. Treat them as a frame and put your code inside <code>main</code>. They'll make complete sense once you meet classes.</p></div>
+
+<h2>Indentation makes blocks</h2>
+<p>Notice the colons at the end of the first two lines, and how each following line is pushed further right. In Quill, a line ending in <code>:</code> starts a <dfn>block</dfn>, and every line that belongs to that block is <dfn>indented</dfn> (moved right) by the same amount. The convention is 4 spaces per level.</p>
+<p>So <code>print</code> belongs to <code>main</code>, and <code>main</code> belongs to <code>Main</code>. A block ends when the indentation goes back to the left.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print("Line one")
+        print("Line two")
+        print("Line three")
+</textarea>
+<p>Statements run in order, top to bottom, so the lines come out in order.</p>
+<div class="try"><span class="label">Try it</span><ol>
+<li>Add a fourth <code>print</code> line. Make sure it lines up exactly with the others.</li>
+<li>Swap two of the lines and run again. The output order follows the code order.</li>
+</ol></div>
+
+<h2>Printing</h2>
+<p><code>print</code> shows whatever you put between its brackets, then moves to a new line. Text goes inside double quotes. Text in quotes is called a <dfn>string</dfn>.</p>
+<p>You can also print numbers, and you can do arithmetic, which Quill works out before printing:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print(42)
+        print(7 + 5)
+        print(6 * 7)
+        print("7 + 5")
+</textarea>
+<p>Look at the last two lines. <code>7 + 5</code> without quotes is a calculation, so it prints <code>12</code>. With quotes, it's just text, printed exactly as written.</p>
+<p>Give <code>print</code> several things separated by commas and it prints them all on one line, with a space between each:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print("The answer is", 42)
+        print("Seconds in a day:", 24 * 60 * 60)
+        print("a", "b", "c", 1, 2, 3)
+</textarea>
+
+<div class="quiz"><p>What does <code>print("2 * 3", 2 * 3)</code> print?</p>
+<button>6 6</button><button data-correct>2 * 3 6</button><button>2 * 3 2 * 3</button>
+<p class="why">The first item is in quotes, so it's printed as text: <code>2 * 3</code>. The second isn't, so Quill calculates it: <code>6</code>. A space goes between them.</p></div>
+
+<h3>Special characters in strings</h3>
+<p>Some characters can't be typed directly into a string. A backslash <code>\</code> starts an <dfn>escape sequence</dfn> that stands for one of them:</p>
+<table>
+<tr><th>Write</th><th>To get</th></tr>
+<tr><td><code>\n</code></td><td>a new line</td></tr>
+<tr><td><code>\t</code></td><td>a tab</td></tr>
+<tr><td><code>\"</code></td><td>a double quote (without ending the string)</td></tr>
+<tr><td><code>\\</code></td><td>one backslash</td></tr>
+</table>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print("Roses are red,\nviolets are blue.")
+        print("She said \"hi\" and waved.")
+        print("Name:\tQuill")
+        print("A backslash: \\")
+</textarea>
+
+<h2>Comments</h2>
+<p>A <code>#</code> starts a <dfn>comment</dfn>: everything from <code>#</code> to the end of the line is ignored by the compiler. Comments are notes for people reading the code, including future you.</p>
+<textarea class="code" data-lang="quill" data-run>
+# This program prints a greeting.
+class Main:
+    static def main():
+        print("Hi!")     # a comment can follow code on the same line
+        # print("This line is switched off.")
+</textarea>
+<p>Putting <code>#</code> in front of a line of code to switch it off is called <dfn>commenting it out</dfn>. It's handy when you're experimenting.</p>
+<div class="callout tip"><span class="label">Good comments say why</span>
+<p>The code already says <em>what</em> it does. The best comments explain <em>why</em>, or anything surprising. <code>print(x)  # print x</code> adds nothing; <code># the API counts from 1, not 0</code> saves someone an hour.</p></div>
+
+<h2>When things go wrong: compile errors</h2>
+<p>Before your program runs, the compiler reads all of it. If something doesn't follow Quill's rules, it stops and tells you the line and the problem. This is a <dfn>compile error</dfn>. Nothing runs until it's fixed.</p>
+<p>This program is missing a closing quote. Run it and read the message:</p>
+<textarea class="code" data-lang="quill" data-run data-expect="error">
+class Main:
+    static def main():
+        print("Hello)
+</textarea>
+<p>Now fix it by adding the missing <code>"</code>. Notice the red squiggle in the editor disappear once the code is correct: the editor checks your code with the real compiler as you type.</p>
+<p>Here's another one. Can you spot the problem before running it?</p>
+<textarea class="code" data-lang="quill" data-run data-expect="error">
+class Main:
+    static def main()
+        print("Where is my colon?")
+</textarea>
+<p>The line <code>static def main()</code> starts a block, so it needs a colon at the end. And one more, a classic:</p>
+<textarea class="code" data-lang="quill" data-run data-expect="error">
+class Main:
+    static def main():
+        print("first")
+          print("second")
+</textarea>
+<p>The second <code>print</code> is indented further than the first, but nothing opened a new block. Lines in the same block must line up exactly.</p>
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Forgetting the colon at the end of <code>class</code> or <code>def</code> lines.</li>
+<li>Mixing indentation: some lines with 4 spaces, some with 3. (Quill refuses tab characters entirely; the editors here type spaces for you.)</li>
+<li>Writing <code>Print</code> or <code>PRINT</code>. Quill is <dfn>case-sensitive</dfn>: <code>print</code>, <code>Print</code> and <code>PRINT</code> are three different names, and only <code>print</code> exists.</li>
+<li>Forgetting the quotes around text.</li>
+</ul></div>
+
+<div class="quiz"><p>Which line has a mistake?</p>
+<button>class Main:</button><button>    static def main():</button><button data-correct>        print(Hello)</button>
+<p class="why"><code>Hello</code> has no quotes, so Quill thinks it's the name of something (a variable), and it doesn't know anything called <code>Hello</code>. The fix is <code>print("Hello")</code>.</p></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Write a program that prints your name on one line and your favourite food on the next.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print("My name is Ada")
+        print("I love dumplings")
+</textarea></details></li>
+<li><p>Print this little box, using <code>\n</code> so that you only need <strong>one</strong> <code>print</code>:</p>
+<pre><code>+----+
+|    |
++----+</code></pre>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print("+----+\n|    |\n+----+")
+</textarea></details></li>
+<li><p>Print the number of minutes in a week, calculated by Quill, after the words <code>Minutes in a week:</code>.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print("Minutes in a week:", 7 * 24 * 60)
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Where does a Quill program start running?</summary><p>At <code>static def main()</code> inside the class called <code>Main</code>.</p></details>
+<details><summary>How does Quill know which lines belong to a block?</summary><p>By indentation. A line ending in <code>:</code> opens a block, and the lines after it that are indented further belong to it.</p></details>
+<details><summary>What's the difference between <code>print(1 + 1)</code> and <code>print("1 + 1")</code>?</summary><p>The first prints <code>2</code> (a calculation). The second prints the text <code>1 + 1</code>.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Every program has <code>class Main:</code> with <code>static def main():</code> inside it, and runs the statements in <code>main</code> top to bottom.</li>
+<li>Lines ending in <code>:</code> open a block; indent the block's lines by 4 spaces.</li>
+<li><code>print</code> shows values, separated by spaces when there are several. Strings go in double quotes; escapes like <code>\n</code> add special characters.</li>
+<li><code>#</code> starts a comment.</li>
+<li>Compile errors give a line number and a message: read them, they're there to help.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

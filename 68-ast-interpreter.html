@@ -1,0 +1,789 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build a language 3: a tree-walking interpreter</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="68-ast-interpreter">
+<main><article>
+<h1>Build a language 3: a tree-walking interpreter</h1>
+<p class="lede">We have trees. Now we make them compute. A <dfn>tree-walking interpreter</dfn> gives every node an <code>eval</code> method: a number evaluates to itself, and an addition evaluates its two children and adds the results. Recursion does the rest. By the end of this lesson Pip is a working calculator with numbers, strings, booleans, lists and built-in functions, and it reports type errors properly.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Represent Pip's run-time values in Quill.</li>
+<li>Evaluate expression trees recursively.</li>
+<li>Define Pip's semantics: truthiness, equality, short-circuit <code>and</code>/<code>or</code>.</li>
+<li>Detect run-time type errors with line numbers.</li>
+<li>Add built-in functions, and wrap it all in an interactive calculator.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>Values</h2>
+<p>Quill is statically typed, but Pip is dynamic: a Pip variable can hold a number now and a string later. So one Quill class, <code>Value</code>, represents every Pip value, with a <code>kind</code> tag saying which fields are in use. This “tagged union” is how most dynamic languages are implemented inside. Pip numbers are all floats, like JavaScript's; <code>show</code> prints whole numbers without a decimal point.</p>
+<p>The design decisions are the language's <dfn>semantics</dfn>, and they're choices you get to make:</p>
+<ul>
+<li><strong>Truthiness</strong>: only <code>false</code> and <code>nil</code> are false. 0 and <code>""</code> count as true (as in Ruby and Lua, unlike Python and JavaScript).</li>
+<li><strong>Equality</strong>: values of different kinds are never equal; <code>1 == "1"</code> is false. Lists are equal only if they're the same list.</li>
+<li><strong><code>+</code> with a string</strong> converts the other side to text: <code>"total: " + 3</code> works. Everything else type-checks strictly: <code>"x" * 2</code> is an error.</li>
+<li><strong><code>%</code></strong> follows the divisor's sign, like Quill's <code>Math.mod</code>, so <code>-1 % 5</code> is 4.</li>
+</ul>
+
+<h2>The evaluator</h2>
+<p>The node classes from lesson 67 gain an <code>eval(env)</code> method. <code>env</code> holds variable values (lesson 69 makes environments nest). Read <code>Binary.eval</code> closely: it's the heart of the interpreter.</p>
+<textarea class="code" data-lang="quill" data-module="lexer.ql">
+class Token:
+    kind: str                # "num" "str" "id" "kw" "op" "nl" "eof"
+    text: str
+    line: int
+    def init(self, kind: str, text: str, line: int):
+        self.kind = kind
+        self.text = text
+        self.line = line
+    def toString(self) -&gt; str:
+        if self.kind == "nl" or self.kind == "eof":
+            return self.kind
+        return self.kind + ":" + self.text
+
+class PipError &lt; Error:
+    line: int
+    def init(self, line: int, msg: str):
+        super.init("line " + str(line) + ": " + msg)
+        self.line = line
+
+class Lexer:
+    src: str
+    pos: int
+    line: int
+    depth: int               # open ( and [ : newlines inside them don't end statements
+    tokens: List[Token]
+    keywords: Set[str]
+
+    def init(self, src: str):
+        self.src = src
+        self.line = 1
+        self.tokens = new List[Token]()
+        self.keywords = new Set[str]()
+        for k in ["let", "fn", "return", "if", "else", "while", "print", "true", "false", "nil", "and", "or", "not"]:
+            self.keywords.add(k)
+
+    static def isDigit(c: str) -&gt; bool:
+        return c != "" and c.byteAt(0) &gt;= 48 and c.byteAt(0) &lt;= 57
+
+    static def isAlpha(c: str) -&gt; bool:
+        if c == "":
+            return false
+        b = c.byteAt(0)
+        return (b &gt;= 65 and b &lt;= 90) or (b &gt;= 97 and b &lt;= 122) or b == 95
+
+    def peek(self, ahead: int) -&gt; str:
+        i = self.pos + ahead
+        if i &gt;= self.src.length():
+            return ""
+        return self.src.charAt(i)
+
+    def add(self, kind: str, text: str):
+        self.tokens.add(new Token(kind, text, self.line))
+
+    def endLine(self):
+        if self.depth == 0 and not self.tokens.isEmpty() and self.tokens[self.tokens.size() - 1].kind != "nl":
+            self.add("nl", "")
+
+    def tokenize(self) -&gt; List[Token]:
+        while self.pos &lt; self.src.length():
+            c = self.peek(0)
+            if c == " " or c == "\t" or c == "\r":
+                self.pos += 1
+            elif c == "#":
+                while self.pos &lt; self.src.length() and self.peek(0) != "\n":
+                    self.pos += 1
+            elif c == "\n":
+                self.endLine()
+                self.line += 1
+                self.pos += 1
+            elif Lexer.isDigit(c):
+                start = self.pos
+                while Lexer.isDigit(self.peek(0)):
+                    self.pos += 1
+                if self.peek(0) == "." and Lexer.isDigit(self.peek(1)):
+                    self.pos += 1
+                    while Lexer.isDigit(self.peek(0)):
+                        self.pos += 1
+                self.add("num", self.src.substring(start, self.pos))
+            elif Lexer.isAlpha(c):
+                start = self.pos
+                while Lexer.isAlpha(self.peek(0)) or Lexer.isDigit(self.peek(0)):
+                    self.pos += 1
+                word = self.src.substring(start, self.pos)
+                if self.keywords.has(word):
+                    self.add("kw", word)
+                else:
+                    self.add("id", word)
+            elif c == "\"":
+                self.pos += 1
+                start = self.pos
+                while self.peek(0) != "\"":
+                    if self.peek(0) == "" or self.peek(0) == "\n":
+                        throw new PipError(self.line, "unterminated string")
+                    self.pos += 1
+                self.add("str", self.src.substring(start, self.pos))
+                self.pos += 1
+            else:
+                two = c + self.peek(1)
+                if two == "==" or two == "!=" or two == "&lt;=" or two == "&gt;=":
+                    self.add("op", two)
+                    self.pos += 2
+                elif "+-*/%&lt;&gt;=(){}[],".contains(c):
+                    if c == "(" or c == "[":
+                        self.depth += 1
+                    elif (c == ")" or c == "]") and self.depth &gt; 0:
+                        self.depth -= 1
+                    self.add("op", c)
+                    self.pos += 1
+                else:
+                    throw new PipError(self.line, "unexpected character '" + c + "'")
+        self.endLine()
+        self.add("eof", "")
+        return self.tokens
+</textarea>
+<textarea class="code" data-lang="quill" data-module="calc.ql">
+bring lexer
+
+# ---------- values ----------
+class Value:
+    kind: str                # "num" "str" "bool" "nil" "list" "native"
+    num: float
+    s: str
+    b: bool
+    items: List[Value]
+
+    static def number(n: float) -&gt; Value:
+        v = new Value()
+        v.kind = "num"
+        v.num = n
+        return v
+    static def text(s: str) -&gt; Value:
+        v = new Value()
+        v.kind = "str"
+        v.s = s
+        return v
+    static def boolean(b: bool) -&gt; Value:
+        v = new Value()
+        v.kind = "bool"
+        v.b = b
+        return v
+    static def nil() -&gt; Value:
+        v = new Value()
+        v.kind = "nil"
+        return v
+    static def native(name: str) -&gt; Value:
+        v = new Value()
+        v.kind = "native"
+        v.s = name
+        return v
+
+    def truthy(self) -&gt; bool:
+        if self.kind == "nil":
+            return false
+        if self.kind == "bool":
+            return self.b
+        return true
+
+    def equals(self, o: Value) -&gt; bool:
+        if self.kind != o.kind:
+            return false
+        if self.kind == "num":
+            return self.num == o.num
+        if self.kind == "str":
+            return self.s == o.s
+        if self.kind == "bool":
+            return self.b == o.b
+        if self.kind == "nil":
+            return true
+        return self == o            # lists: the same object
+
+    def show(self) -&gt; str:
+        if self.kind == "num":
+            if self.num == self.num.floor() and self.num.abs() &lt; 1000000000000000.0:
+                return str(self.num.floor())
+            return str(self.num)
+        if self.kind == "str":
+            return self.s
+        if self.kind == "bool":
+            return str(self.b)
+        if self.kind == "nil":
+            return "nil"
+        if self.kind == "list":
+            parts = new List[str]()
+            for x in self.items:
+                parts.add(x.show())
+            return "[" + ", ".join(parts) + "]"
+        return "&lt;builtin " + self.s + "&gt;"
+
+# ---------- environments ----------
+class Env:
+    vars: Map[str, Value]
+    parent: Env
+    def init(self, parent: Env):
+        self.vars = new Map[str, Value]()
+        self.parent = parent
+    def define(self, name: str, v: Value):
+        self.vars[name] = v
+    def lookup(self, name: str, line: int) -&gt; Value:
+        e = self
+        while e != null:
+            if e.vars.has(name):
+                return e.vars[name]
+            e = e.parent
+        throw new PipError(line, "undefined variable '" + name + "'")
+    def assign(self, name: str, v: Value, line: int):
+        e = self
+        while e != null:
+            if e.vars.has(name):
+                e.vars[name] = v
+                return
+            e = e.parent
+        throw new PipError(line, "assignment to undefined variable '" + name + "' (use let)")
+
+# ---------- expressions ----------
+abstract class Expr:
+    line: int
+    abstract def show(self) -&gt; str
+    abstract def eval(self, env: Env) -&gt; Value
+
+class Num &lt; Expr:
+    value: float
+    def init(self, line: int, v: float):
+        self.line = line
+        self.value = v
+    def show(self) -&gt; str:
+        return Value.number(self.value).show()
+    def eval(self, env: Env) -&gt; Value:
+        return Value.number(self.value)
+
+class Str &lt; Expr:
+    value: str
+    def init(self, line: int, v: str):
+        self.line = line
+        self.value = v
+    def show(self) -&gt; str:
+        return "\"" + self.value + "\""
+    def eval(self, env: Env) -&gt; Value:
+        return Value.text(self.value)
+
+class Lit &lt; Expr:                # true false nil
+    word: str
+    def init(self, line: int, w: str):
+        self.line = line
+        self.word = w
+    def show(self) -&gt; str:
+        return self.word
+    def eval(self, env: Env) -&gt; Value:
+        if self.word == "nil":
+            return Value.nil()
+        return Value.boolean(self.word == "true")
+
+class Var &lt; Expr:
+    name: str
+    def init(self, line: int, name: str):
+        self.line = line
+        self.name = name
+    def show(self) -&gt; str:
+        return self.name
+    def eval(self, env: Env) -&gt; Value:
+        return env.lookup(self.name, self.line)
+
+class Unary &lt; Expr:
+    op: str
+    e: Expr
+    def init(self, line: int, op: str, e: Expr):
+        self.line = line
+        self.op = op
+        self.e = e
+    def show(self) -&gt; str:
+        return "(" + self.op + " " + self.e.show() + ")"
+    def eval(self, env: Env) -&gt; Value:
+        v = self.e.eval(env)
+        if self.op == "not":
+            return Value.boolean(not v.truthy())
+        if v.kind != "num":
+            throw new PipError(self.line, "can't negate a " + v.kind)
+        return Value.number(-v.num)
+
+class Binary &lt; Expr:
+    op: str
+    l: Expr
+    r: Expr
+    def init(self, line: int, op: str, l: Expr, r: Expr):
+        self.line = line
+        self.op = op
+        self.l = l
+        self.r = r
+    def show(self) -&gt; str:
+        return "(" + self.op + " " + self.l.show() + " " + self.r.show() + ")"
+    def eval(self, env: Env) -&gt; Value:
+        op = self.op
+        if op == "and":                              # short-circuit: maybe skip the right side
+            a = self.l.eval(env)
+            if not a.truthy():
+                return a
+            return self.r.eval(env)
+        if op == "or":
+            a = self.l.eval(env)
+            if a.truthy():
+                return a
+            return self.r.eval(env)
+        a = self.l.eval(env)
+        b = self.r.eval(env)
+        if op == "==":
+            return Value.boolean(a.equals(b))
+        if op == "!=":
+            return Value.boolean(not a.equals(b))
+        if op == "+" and (a.kind == "str" or b.kind == "str"):
+            return Value.text(a.show() + b.show())
+        if op == "+" and a.kind == "list" and b.kind == "list":
+            v = new Value()
+            v.kind = "list"
+            v.items = a.items.copy()
+            for x in b.items:
+                v.items.add(x)
+            return v
+        if a.kind != "num" or b.kind != "num":
+            throw new PipError(self.line, "can't use '" + op + "' on " + a.kind + " and " + b.kind)
+        x = a.num
+        y = b.num
+        if op == "+":
+            return Value.number(x + y)
+        if op == "-":
+            return Value.number(x - y)
+        if op == "*":
+            return Value.number(x * y)
+        if op == "/" or op == "%":
+            if y == 0.0:
+                throw new PipError(self.line, "division by zero")
+            if op == "/":
+                return Value.number(x / y)
+            return Value.number(x - y * (x / y).floor())
+        if op == "&lt;":
+            return Value.boolean(x &lt; y)
+        if op == "&lt;=":
+            return Value.boolean(x &lt;= y)
+        if op == "&gt;":
+            return Value.boolean(x &gt; y)
+        return Value.boolean(x &gt;= y)
+
+class ListLit &lt; Expr:
+    items: List[Expr]
+    def init(self, line: int, items: List[Expr]):
+        self.line = line
+        self.items = items
+    def show(self) -&gt; str:
+        parts = new List[str]()
+        for e in self.items:
+            parts.add(e.show())
+        return "[" + " ".join(parts) + "]"
+    def eval(self, env: Env) -&gt; Value:
+        v = new Value()
+        v.kind = "list"
+        v.items = new List[Value]()
+        for e in self.items:
+            v.items.add(e.eval(env))
+        return v
+
+class Index &lt; Expr:
+    target: Expr
+    index: Expr
+    def init(self, line: int, t: Expr, i: Expr):
+        self.line = line
+        self.target = t
+        self.index = i
+    def show(self) -&gt; str:
+        return "(index " + self.target.show() + " " + self.index.show() + ")"
+    def position(self, env: Env, list: Value) -&gt; int:
+        if list.kind != "list" and list.kind != "str":
+            throw new PipError(self.line, "can't index a " + list.kind)
+        i = self.index.eval(env)
+        if i.kind != "num":
+            throw new PipError(self.line, "index must be a number")
+        n = i.num.floor()
+        size = 0
+        if list.kind == "list":
+            size = list.items.size()
+        else:
+            size = list.s.length()
+        if n &lt; 0 or n &gt;= size:
+            throw new PipError(self.line, "index " + str(n) + " out of range (size " + str(size) + ")")
+        return n
+    def eval(self, env: Env) -&gt; Value:
+        t = self.target.eval(env)
+        n = self.position(env, t)
+        if t.kind == "str":
+            return Value.text(t.s.charAt(n))
+        return t.items[n]
+
+class Call &lt; Expr:
+    callee: Expr
+    args: List[Expr]
+    def init(self, line: int, callee: Expr, args: List[Expr]):
+        self.line = line
+        self.callee = callee
+        self.args = args
+    def show(self) -&gt; str:
+        parts = new List[str]()
+        parts.add(self.callee.show())
+        for a in self.args:
+            parts.add(a.show())
+        return "(call " + " ".join(parts) + ")"
+    def eval(self, env: Env) -&gt; Value:
+        f = self.callee.eval(env)
+        vals = new List[Value]()
+        for a in self.args:
+            vals.add(a.eval(env))
+        if f.kind == "native":
+            return Builtins.call(f.s, vals, self.line)
+        throw new PipError(self.line, "can't call a " + f.kind)
+
+class Builtins:
+    static def install(env: Env):
+        for name in ["len", "str", "push", "pop", "range", "floor", "sqrt"]:
+            env.define(name, Value.native(name))
+
+    static def call(name: str, a: List[Value], line: int) -&gt; Value:
+        if name == "len" and a.size() == 1:
+            if a[0].kind == "list":
+                return Value.number(float(a[0].items.size()))
+            if a[0].kind == "str":
+                return Value.number(float(a[0].s.length()))
+        if name == "str" and a.size() == 1:
+            return Value.text(a[0].show())
+        if name == "push" and a.size() == 2 and a[0].kind == "list":
+            a[0].items.add(a[1])
+            return a[0]
+        if name == "pop" and a.size() == 1 and a[0].kind == "list" and not a[0].items.isEmpty():
+            return a[0].items.pop()
+        if name == "range" and a.size() == 1 and a[0].kind == "num":
+            v = new Value()
+            v.kind = "list"
+            v.items = new List[Value]()
+            for i in range(a[0].num.floor()):
+                v.items.add(Value.number(float(i)))
+            return v
+        if name == "floor" and a.size() == 1 and a[0].kind == "num":
+            return Value.number(float(a[0].num.floor()))
+        if name == "sqrt" and a.size() == 1 and a[0].kind == "num" and a[0].num &gt;= 0.0:
+            return Value.number(Builtins.root(a[0].num))
+        throw new PipError(line, "bad arguments to " + name + "()")
+
+    static def root(x: float) -&gt; float:          # Newton's method
+        if x == 0.0:
+            return 0.0
+        g = x
+        for i in range(60):
+            g = (g + x / g) / 2.0
+        return g
+
+</textarea>
+<p>The parser is unchanged from lesson 67, except that it now builds these evaluating nodes:</p>
+<textarea class="code" data-lang="quill" data-module="calcparser.ql">
+bring lexer
+bring calc
+
+class Parser:
+    toks: List[Token]
+    pos: int
+    def init(self, toks: List[Token]):
+        self.toks = toks
+
+    def peek(self) -&gt; Token:
+        return self.toks[self.pos]
+    def advance(self) -&gt; Token:
+        t = self.toks[self.pos]
+        if t.kind != "eof":
+            self.pos += 1
+        return t
+    def check(self, text: str) -&gt; bool:
+        t = self.peek()
+        return (t.kind == "op" or t.kind == "kw") and t.text == text
+    def match(self, text: str) -&gt; bool:
+        if self.check(text):
+            self.advance()
+            return true
+        return false
+    def expect(self, text: str, what: str) -&gt; Token:
+        if not self.check(text):
+            self.fail("expected " + what)
+        return self.advance()
+    def fail(self, msg: str):
+        t = self.peek()
+        found = "'" + t.text + "'"
+        if t.kind == "nl":
+            found = "end of line"
+        elif t.kind == "eof":
+            found = "end of input"
+        throw new PipError(t.line, msg + ", found " + found)
+    def skipLines(self):
+        while self.peek().kind == "nl":
+            self.advance()
+
+    def parseAll(self) -&gt; Expr:              # one expression, then the end
+        e = self.expression()
+        while self.peek().kind == "nl":
+            self.advance()
+        if self.peek().kind != "eof":
+            self.fail("unexpected text after the expression")
+        return e
+
+    # ---------- expressions, lowest precedence first ----------
+    def expression(self) -&gt; Expr:
+        return self.orExpr()
+
+    def orExpr(self) -&gt; Expr:
+        e = self.andExpr()
+        while self.check("or"):
+            t = self.advance()
+            e = new Binary(t.line, "or", e, self.andExpr())
+        return e
+
+    def andExpr(self) -&gt; Expr:
+        e = self.equality()
+        while self.check("and"):
+            t = self.advance()
+            e = new Binary(t.line, "and", e, self.equality())
+        return e
+
+    def equality(self) -&gt; Expr:
+        e = self.comparison()
+        while self.check("==") or self.check("!="):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.comparison())
+        return e
+
+    def comparison(self) -&gt; Expr:
+        e = self.term()
+        while self.check("&lt;") or self.check("&lt;=") or self.check("&gt;") or self.check("&gt;="):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.term())
+        return e
+
+    def term(self) -&gt; Expr:
+        e = self.factor()
+        while self.check("+") or self.check("-"):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.factor())
+        return e
+
+    def factor(self) -&gt; Expr:
+        e = self.unary()
+        while self.check("*") or self.check("/") or self.check("%"):
+            t = self.advance()
+            e = new Binary(t.line, t.text, e, self.unary())
+        return e
+
+    def unary(self) -&gt; Expr:
+        if self.check("-") or self.check("not"):
+            t = self.advance()
+            return new Unary(t.line, t.text, self.unary())
+        return self.call()
+
+    def call(self) -&gt; Expr:
+        e = self.primary()
+        while true:
+            if self.check("("):
+                t = self.advance()
+                args = new List[Expr]()
+                if not self.check(")"):
+                    while true:
+                        args.add(self.expression())
+                        if not self.match(","):
+                            break
+                self.expect(")", "')' after arguments")
+                e = new Call(t.line, e, args)
+            elif self.check("["):
+                t = self.advance()
+                i = self.expression()
+                self.expect("]", "']'")
+                e = new Index(t.line, e, i)
+            else:
+                return e
+
+    def primary(self) -&gt; Expr:
+        t = self.peek()
+        if t.kind == "num":
+            self.advance()
+            return new Num(t.line, t.text.toFloat())
+        if t.kind == "str":
+            self.advance()
+            return new Str(t.line, t.text)
+        if t.kind == "id":
+            self.advance()
+            return new Var(t.line, t.text)
+        if self.match("true") or self.match("false") or self.match("nil"):
+            return new Lit(t.line, t.text)
+        if self.match("("):
+            e = self.expression()
+            self.expect(")", "')'")
+            return e
+        if self.match("["):
+            items = new List[Expr]()
+            if not self.check("]"):
+                while true:
+                    items.add(self.expression())
+                    if not self.match(","):
+                        break
+            self.expect("]", "']'")
+            return new ListLit(t.line, items)
+        self.fail("expected a value")
+        return null
+</textarea>
+
+<h2>Running expressions</h2>
+<textarea class="code" data-lang="quill" data-run>
+bring calcparser
+
+class Main:
+    static def main():
+        env = new Env(null)
+        Builtins.install(env)
+        env.define("price", Value.number(12.5))
+        env.define("name", Value.text("pip"))
+        for src in ["1 + 2 * 3", "price * 4 - 1", "10 / 4", "-1 % 5", "\"hi \" + name + \"!\"", "1 < 2 and 2 < 3", "not (1 == 1) or nil", "[1, 2, 3][1] * 10", "len(\"hello\") + len([1, 2])", "sqrt(16) + floor(2.7)"]:
+            v = new Parser(new Lexer(src).tokenize()).parseAll().eval(env)
+            print(src.padRight(26, " "), "=>", v.show(), " (" + v.kind + ")")
+</textarea>
+
+<h2>How the recursion unfolds</h2>
+<p>To see the evaluator at work, here's a tracing version for numbers and operators: it prints each node as it's entered and the value it produces, indented by depth. Children finish before their parents: evaluation goes <em>bottom-up</em> even though the calls go top-down.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring calcparser
+
+class Main:
+    static def trace(e: Expr, depth: int) -> float:
+        pad = "  ".repeat(depth)
+        if e instanceof Num:
+            n = (e as Num).value
+            print(pad + "number " + Value.number(n).show())
+            return n
+        b = e as Binary
+        print(pad + "eval " + b.op + " ...")
+        x = Main.trace(b.l, depth + 1)
+        y = Main.trace(b.r, depth + 1)
+        r = 0.0
+        if b.op == "+":
+            r = x + y
+        elif b.op == "-":
+            r = x - y
+        elif b.op == "*":
+            r = x * y
+        else:
+            r = x / y
+        print(pad + "=> " + Value.number(r).show())
+        return r
+
+    static def main():
+        Main.trace(new Parser(new Lexer("2 * (3 + 4) - 5").tokenize()).parseAll(), 0)
+</textarea>
+
+<h2>Short-circuit evaluation</h2>
+<p><code>and</code> and <code>or</code> are special: they only evaluate their right side if they need to. <code>false and anything</code> is false without looking at <code>anything</code>. That's why <code>Binary.eval</code> handles them before evaluating both sides. It matters when the right side would fail or is expensive:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring calcparser
+
+class Main:
+    static def main():
+        env = new Env(null)
+        Builtins.install(env)
+        env.define("xs", new Parser(new Lexer("[]").tokenize()).parseAll().eval(env))
+        for src in ["len(xs) > 0 and xs[0] == 1", "len(xs) == 0 or xs[0] == 1", "false and undefinedThing", "nil or \"default\"", "xs[0] == 1"]:
+            try:
+                v = new Parser(new Lexer(src).tokenize()).parseAll().eval(env)
+                print(src.padRight(28, " "), "=>", v.show())
+            catch PipError as e:
+                print(src.padRight(28, " "), "=> error:", e.message)
+</textarea>
+<p>Note also that <code>or</code> returns one of its operands, not just <code>true</code> or <code>false</code>: <code>nil or "default"</code> gives <code>"default"</code>, a handy idiom for fallbacks.</p>
+
+<div class="quiz"><p>In Pip, what does <code>0 or 5</code> evaluate to?</p>
+<button>5</button><button data-correct>0</button><button>true</button>
+<p class="why">In Pip only <code>false</code> and <code>nil</code> are falsy, so 0 is truthy and <code>or</code> returns it. (In Python it would be 5. Truthiness is a language design choice.)</p></div>
+
+<h2>Run-time errors</h2>
+<p>The parser accepts <code>"x" * 2</code>: it's a perfectly shaped expression. Only at run time, when we know the values, can we see it's meaningless. Every check throws a <code>PipError</code> with the node's line number:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring calcparser
+
+class Main:
+    static def main():
+        env = new Env(null)
+        Builtins.install(env)
+        for src in ["\"x\" * 2", "missing + 1", "[1][5]", "1 / 0", "len(42)", "-\"text\"", "(1 +\n2 +\n\"three\" * 4)"]:
+            try:
+                new Parser(new Lexer(src).tokenize()).parseAll().eval(env)
+            catch PipError as e:
+                print(src.replace("\n", " ").padRight(24, " "), e.message)
+</textarea>
+<p>Dynamic languages find type errors when the code runs; static ones like Quill find many of them before. Neither is free: static checks need type annotations and a type checker, dynamic checks cost time on every operation and catch mistakes later.</p>
+
+<h2>An interactive calculator</h2>
+<p>A <dfn>REPL</dfn> (read, evaluate, print, loop) reads a line, evaluates it, prints the result and repeats. Ours also supports <code>let name = expression</code> to save results. An error doesn't end the session: it's reported, and the next line is read.</p>
+<textarea class="code" data-lang="quill" data-run data-stdin="let width = 1920\nlet height = 1080\nwidth * height\nwidth / height\nlet ratio = floor(width / height * 100) / 100\n&quot;ratio is &quot; + ratio\nheight + &quot;px&quot; * 2\nlet sizes = [16, 32, 64]\nsizes[2] / sizes[0]\nsizes[3]">
+bring std.console
+bring calcparser
+
+class Main:
+    static def main():
+        env = new Env(null)
+        Builtins.install(env)
+        line = Console.ask("pip> ")
+        while line != null:
+            print(line)
+            try:
+                toks = new Lexer(line).tokenize()
+                p = new Parser(toks)
+                if toks[0].kind == "kw" and toks[0].text == "let":
+                    if toks[1].kind != "id":
+                        throw new PipError(1, "expected a name after let")
+                    p.pos = 2
+                    p.expect("=", "'='")
+                    v = p.parseAll().eval(env)
+                    env.define(toks[1].text, v)
+                    print(toks[1].text + " = " + v.show())
+                elif toks[0].kind != "eof":
+                    print(p.parseAll().eval(env).show())
+            catch PipError as e:
+                print("error:", e.message)
+            line = Console.ask("pip> ")
+        print()
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Evaluating both sides of <code>and</code>/<code>or</code> before checking the left.</li>
+<li>Comparing values with Quill's <code>==</code> instead of <code>Value.equals</code>: two separate <code>Value</code> objects holding 3 aren't the same object.</li>
+<li>Letting Quill errors (like an index out of range in the <em>interpreter</em>) escape instead of checking and throwing a <code>PipError</code> with the user's line number.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add built-ins <code>max(a, b)</code>, <code>min(a, b)</code> and <code>upper(s)</code> to <code>Builtins</code>.</p></li>
+<li><p>Make <code>==</code> on lists compare element by element, so <code>[1, 2] == [1, 2]</code> is true.</p>
+<details><summary>Show a hint</summary><p>In <code>Value.equals</code>, when both kinds are <code>"list"</code>, compare sizes, then call <code>equals</code> recursively on each pair of items.</p></details></li>
+<li><p>Make string comparisons work: <code>"apple" &lt; "banana"</code> should be true. Where in <code>Binary.eval</code> does that go?</p></li>
+<li><p>Add the conditional expression <code>a if cond else b</code> from lesson 67's exercise, and evaluate it lazily (only the chosen branch runs).</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why does one <code>Value</code> class represent every Pip value?</summary><p>Pip variables can hold any kind of value, so the interpreter needs one type that can be any of them, tagged with its kind.</p></details>
+<details><summary>Why is evaluation bottom-up?</summary><p>An operator needs its operands' values first, so children finish before their parent.</p></details>
+<details><summary>Which errors can the parser not catch?</summary><p>Ones that depend on values: wrong types, undefined variables, bad indexes, division by zero.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Tagged <code>Value</code>s represent a dynamic language's data.</li>
+<li>Each node evaluates its children, then combines them.</li>
+<li>Semantics (truthiness, equality, coercion) are design decisions; write them down.</li>
+<li>Next: statements, variables, scopes and functions.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testing your code</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="59-testing">
+<main><article>
+<h1>Testing your code</h1>
+<p class="lede">A test is a small program that runs your code and checks the answer. Tests catch bugs while they're cheap, let you change code without fear, and document what the code is supposed to do. Quill doesn't ship a test framework, which makes this a perfect chance to build one: it's about 60 lines.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Write assertions and a tiny test runner with pass/fail reporting.</li>
+<li>Choose test cases: normal, edge and error cases.</li>
+<li>Test code that depends on randomness, input or other objects, using fakes.</li>
+<li>Use property tests that check rules over thousands of random inputs.</li>
+<li>Work test-first: red, green, refactor.</li>
+</ul><p class="time">About 65 minutes.</p></section>
+
+<h2>A test is just code</h2>
+<p>The simplest test runs a function and compares the result with what you expect:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Words:
+    static def capitalizeAll(s: str) -> str:
+        parts = s.split(" ")
+        out = new List[str]()
+        for p in parts:
+            out.add(p.capitalize())
+        return " ".join(out)
+
+class Main:
+    static def main():
+        got = Words.capitalizeAll("hello quill world")
+        want = "Hello Quill World"
+        if got == want:
+            print("PASS")
+        else:
+            print("FAIL: got '" + got + "', wanted '" + want + "'")
+</textarea>
+<p>That works, but writing an <code>if</code> for every check gets old fast. Let's build a reusable module.</p>
+
+<h2>A tiny test framework</h2>
+<p>A <code>T</code> object counts passes and failures and remembers which test is running, so failure messages say where they came from. Each <code>check</code> method compares and reports.</p>
+<textarea class="code" data-lang="quill" data-module="tiny.ql">
+class T:
+    current: str
+    passed: int
+    failed: int
+    failures: List[str]
+
+    def init(self):
+        self.failures = new List[str]()
+        self.current = "?"
+
+    def test(self, name: str):
+        self.current = name
+
+    def ok(self, cond: bool, what: str):
+        if cond:
+            self.passed += 1
+        else:
+            self.failed += 1
+            self.failures.add(self.current + ": " + what)
+
+    def eq(self, got: int, want: int, what: str):
+        self.ok(got == want, what + " (got " + str(got) + ", wanted " + str(want) + ")")
+
+    def eqs(self, got: str, want: str, what: str):
+        self.ok(got == want, what + " (got '" + got + "', wanted '" + want + "')")
+
+    def near(self, got: float, want: float, what: str):
+        self.ok((got - want).abs() < 0.000001, what + " (got " + str(got) + ", wanted " + str(want) + ")")
+
+    def report(self) -> bool:
+        for f in self.failures:
+            print("  FAIL " + f)
+        total = self.passed + self.failed
+        if self.failed == 0:
+            print("all " + str(total) + " checks passed")
+        else:
+            print(str(self.failed) + " of " + str(total) + " checks FAILED")
+        return self.failed == 0
+</textarea>
+<p>Now testing a function is pleasant. Here's a <code>Text</code> helper with two bugs hiding in it. Run the tests and read the report:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring tiny
+
+class Str:
+    static def initials(name: str) -> str:
+        out = ""
+        for w in name.split(" "):
+            out += w.charAt(0).upper()
+        return out
+
+    static def truncate(s: str, n: int) -> str:
+        if s.length() <= n:
+            return s
+        return s.substring(0, n) + "..."
+
+class Main:
+    static def main():
+        t = new T()
+        try:                                   # a crash fails this group, not the whole run
+            t.test("initials")
+            t.eqs(Str.initials("ada lovelace"), "AL", "two words")
+            t.eqs(Str.initials("grace brewster hopper"), "GBH", "three words")
+            t.eqs(Str.initials("cher"), "C", "one word")
+            t.eqs(Str.initials("  ada   lovelace "), "AL", "extra spaces")
+        catch Error as e:
+            t.ok(false, "crashed: " + e.message)
+        try:
+            t.test("truncate")
+            t.eqs(Str.truncate("hello", 10), "hello", "short strings unchanged")
+            t.eqs(Str.truncate("hello world", 8), "hello...", "result fits in n")
+            t.eqs(Str.truncate("hello", 5), "hello", "exactly n")
+        catch Error as e:
+            t.ok(false, "crashed: " + e.message)
+        t.report()
+</textarea>
+<p>Two failures, both from <em>edge cases</em>. Extra spaces produce empty words, and <code>charAt(0)</code> of an empty string throws, so the <code>initials</code> group crashed. And “truncate to 8” returned 11 characters, because the dots weren't counted. The normal cases passed; the bugs were at the edges. That's typical.</p>
+<p>Notice the <code>try</code> around each group. Without it, the first crash would end the program and you'd never hear about the <code>truncate</code> bug. Real test runners do the same: a crashing test is reported as a failure and the run carries on.</p>
+
+<details><summary>Show the fixed versions</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring tiny
+
+class Str:
+    static def initials(name: str) -> str:
+        out = ""
+        for w in name.split(" "):
+            if not w.isEmpty():
+                out += w.charAt(0).upper()
+        return out
+
+    static def truncate(s: str, n: int) -> str:
+        if s.length() <= n:
+            return s
+        if n <= 3:
+            return "...".substring(0, n)
+        return s.substring(0, n - 3) + "..."
+
+class Main:
+    static def main():
+        t = new T()
+        t.test("initials")
+        t.eqs(Str.initials("ada lovelace"), "AL", "two words")
+        t.eqs(Str.initials("  ada   lovelace "), "AL", "extra spaces")
+        t.eqs(Str.initials(""), "", "empty")
+        t.test("truncate")
+        t.eqs(Str.truncate("hello world", 8), "hello...", "result fits in n")
+        t.eqs(Str.truncate("hello", 5), "hello", "exactly n")
+        t.eqs(Str.truncate("hello world", 2), "..", "tiny n")
+        t.report()
+</textarea></details>
+
+<h2>Choosing test cases</h2>
+<p>You can't test every input, so pick inputs that are likely to reveal bugs:</p>
+<ul>
+<li><strong>Typical cases</strong>: one or two ordinary inputs.</li>
+<li><strong>Boundaries</strong>: 0, 1, exactly the limit, one past it; empty strings and lists; the first and last element.</li>
+<li><strong>Special values</strong>: negative numbers, duplicates, already-sorted input, everything equal, <code>null</code>.</li>
+<li><strong>Error cases</strong>: input that <em>should</em> be rejected. Check that it throws.</li>
+</ul>
+<p>Testing that something throws uses <code>try</code>/<code>catch</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring tiny
+
+class Account:
+    balance: int
+    def withdraw(self, n: int):
+        if n <= 0:
+            throw new Error("amount must be positive")
+        if n > self.balance:
+            throw new Error("insufficient funds")
+        self.balance -= n
+
+class Main:
+    static def throws(a: Account, n: int, wantMsg: str) -> bool:
+        try:
+            a.withdraw(n)
+        catch Error as e:
+            return e.message == wantMsg
+        return false                       # no exception: the test fails
+
+    static def main():
+        t = new T()
+        t.test("withdraw")
+        a = new Account()
+        a.balance = 100
+        a.withdraw(30)
+        t.eq(a.balance, 70, "normal withdrawal")
+        a.withdraw(70)
+        t.eq(a.balance, 0, "withdraw everything (boundary)")
+        t.ok(Main.throws(a, 1, "insufficient funds"), "overdraw by 1 is refused")
+        t.ok(Main.throws(a, 0, "amount must be positive"), "zero is refused")
+        t.ok(Main.throws(a, -5, "amount must be positive"), "negative is refused")
+        t.eq(a.balance, 0, "failed withdrawals change nothing")
+        t.report()
+</textarea>
+
+<div class="quiz"><p>You're testing a function that finds the largest number in a list. Which input is most likely to catch a bug?</p>
+<button>[3, 9, 4]</button><button data-correct>[-5, -2, -9]</button><button>[1, 2, 3]</button>
+<p class="why">A common bug starts the maximum at 0, which works for any list with a positive number. All-negative input exposes it.</p></div>
+
+<h2>Testing with fakes</h2>
+<p>Code that reads input, uses the clock or rolls dice is hard to test, because the answer changes every run. The fix is lesson 51's dependency inversion: put the unpredictable thing behind an interface, and give tests a predictable fake.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring tiny
+
+interface Dice:
+    def roll(self) -> int
+
+class LoadedDice < Dice:                   # a fake: returns the numbers we choose
+    rolls: List[int]
+    i: int
+    def init(self, rolls: List[int]):
+        self.rolls = rolls
+    def roll(self) -> int:
+        r = self.rolls[self.i]
+        self.i += 1
+        return r
+
+class Board:                               # snakes and ladders, very small
+    dice: Dice
+    pos: int
+    jumps: Map[int, int]
+    def init(self, dice: Dice):
+        self.dice = dice
+        self.jumps = {3 -> 11, 6 -> 17, 14 -> 4, 19 -> 7}
+    def turn(self) -> int:
+        self.pos += self.dice.roll()
+        if self.pos > 20:
+            self.pos = 20
+        if self.jumps.has(self.pos):
+            self.pos = self.jumps[self.pos]
+        return self.pos
+
+class Main:
+    static def main():
+        t = new T()
+        t.test("ladder")
+        b = new Board(new LoadedDice([3]))
+        t.eq(b.turn(), 11, "landing on 3 climbs to 11")
+        t.test("snake")
+        b = new Board(new LoadedDice([6, 6, 2]))
+        b.turn()
+        b.turn()
+        t.eq(b.pos, 23 - 6, "17 + 6 = 23 is capped at 20")
+        t.eq(b.turn(), 20, "stays at the end")
+        t.test("snake bite")
+        b = new Board(new LoadedDice([4, 4, 6]))
+        b.turn()
+        b.turn()
+        t.eq(b.turn(), 4, "8 + 6 = 14 slides down to 4")
+        t.report()
+</textarea>
+<p>One check fails, because the test itself is wrong: we expected 17 after two sixes, but the first six landed on a ladder to 17, so the second took us to 20 (capped). Tests have bugs too. When a test fails, ask whether the code or the expectation is wrong.</p>
+
+<h2>Property tests</h2>
+<p>Instead of choosing examples by hand, describe a rule that must <em>always</em> hold, then check it on thousands of random inputs. For a sort: the output is in order, has the same length, and contains the same items. Seeded randomness keeps failures reproducible.</p>
+<textarea class="code" data-lang="quill" data-run>
+bring tiny
+bring std.random
+
+class Sorter:                              # an insertion sort to test
+    static def sort(xs: List[int]) -> List[int]:
+        out = xs.copy()
+        for i in range(1, out.size()):
+            v = out[i]
+            j = i - 1
+            while j >= 0 and out[j] > v:
+                out[j + 1] = out[j]
+                j -= 1
+            out[j + 1] = v
+        return out
+
+class Main:
+    static def sameItems(a: List[int], b: List[int]) -> bool:
+        x = a.copy()
+        y = b.copy()
+        x.sort()
+        y.sort()
+        if x.size() != y.size():
+            return false
+        for i in range(x.size()):
+            if x[i] != y[i]:
+                return false
+        return true
+
+    static def main():
+        t = new T()
+        r = new Random(1)
+        t.test("sort properties")
+        for trial in range(500):
+            xs = new List[int]()
+            n = r.nextInt(12)              # includes empty and single-item lists
+            for i in range(n):
+                xs.add(r.between(-5, 5))   # small range: lots of duplicates
+            ys = Sorter.sort(xs)
+            ordered = true
+            for i in range(1, ys.size()):
+                if ys[i - 1] > ys[i]:
+                    ordered = false
+            t.ok(ordered, "trial " + str(trial) + " is ordered")
+            t.ok(Main.sameItems(xs, ys), "trial " + str(trial) + " keeps the same items")
+            t.ok(xs.size() == ys.size(), "trial " + str(trial) + " length")
+        t.report()
+</textarea>
+<p>Another useful property is “agrees with a simpler version”: check a fast algorithm against a slow, obviously correct one. That's how the sorting lesson's algorithms can be checked against <code>List.sort</code>.</p>
+
+<h2>Test-first: red, green, refactor</h2>
+<ol>
+<li><strong>Red</strong>: write a test for the next small piece of behaviour. Run it; watch it fail (proving the test can fail).</li>
+<li><strong>Green</strong>: write the simplest code that makes it pass.</li>
+<li><strong>Refactor</strong>: tidy the code, re-running the tests to stay green.</li>
+</ol>
+<p>Working this way keeps steps tiny and means every line of code exists because a test asked for it. Try it on the exercise below.</p>
+
+<h2>Organising tests in a project</h2>
+<p>In a <code>quill new</code> project, keep tests in their own module with a <code>Main</code>, run them with <code>quill run</code>, and have <code>main</code> exit with a non-zero code on failure so scripts and CI notice:</p>
+<textarea class="code" data-lang="text">
+myapp/
+  quill.pkg
+  src/
+    main.ql          # the app
+    pricing.ql       # the code under test
+  tests/
+    tiny.ql
+    pricing_test.ql  # bring pricing, bring tiny; class Main runs the checks
+</textarea>
+<textarea class="code" data-lang="sh">
+quill run tests/pricing_test.ql && echo "tests passed, safe to ship"
+</textarea>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Only testing the happy path. Bugs live at the edges.</li>
+<li>Tests that depend on each other's leftovers: build fresh objects in each test.</li>
+<li>Never seeing a test fail. A test that can't fail tests nothing.</li>
+<li>Comparing floats with <code>==</code>; use a tolerance like <code>near</code> (lesson 63 explains why).</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Test-first: write tests for <code>Roman.toRoman(n)</code> (1 → I, 4 → IV, 9 → IX, 14 → XIV, 1994 → MCMXCIV, 3999 → MMMCMXCIX), then implement it until they pass.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+bring tiny
+
+class Roman:
+    static def toRoman(n: int) -> str:
+        vals = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1]
+        syms = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"]
+        out = ""
+        for i in range(vals.size()):
+            while n >= vals[i]:
+                out += syms[i]
+                n -= vals[i]
+        return out
+
+class Main:
+    static def main():
+        t = new T()
+        t.test("roman")
+        t.eqs(Roman.toRoman(1), "I", "1")
+        t.eqs(Roman.toRoman(4), "IV", "4")
+        t.eqs(Roman.toRoman(9), "IX", "9")
+        t.eqs(Roman.toRoman(14), "XIV", "14")
+        t.eqs(Roman.toRoman(1994), "MCMXCIV", "1994")
+        t.eqs(Roman.toRoman(3999), "MMMCMXCIX", "3999")
+        t.report()
+</textarea></details></li>
+<li><p>Write a property test for <code>Roman</code>: write <code>fromRoman</code> and check <code>fromRoman(toRoman(n)) == n</code> for every n from 1 to 3999.</p></li>
+<li><p>Fix the snakes-and-ladders test so all checks pass.</p></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Why watch a new test fail first?</summary><p>To prove it actually detects the missing behaviour; a test that always passes is useless.</p></details>
+<details><summary>How do you test code that rolls dice?</summary><p>Put the dice behind an interface and pass a fake that returns chosen values.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Tests are code that runs code and checks results; a tiny framework is enough.</li>
+<li>Test typical cases, boundaries, special values and errors.</li>
+<li>Fakes behind interfaces make unpredictable code testable.</li>
+<li>Property tests check rules over many random inputs.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clean code and refactoring</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="77-clean-code">
+<main><article>
+<h1>Clean code and refactoring</h1>
+<p class="lede">Code is read far more often than it's written: by teammates, reviewers, and you in six months, having forgotten everything. Clean code is code whose intent is obvious to that reader. Refactoring is how you get there: improving the structure of working code in small, safe steps, without changing what it does.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Choose names that make code explain itself.</li>
+<li>Write small functions at one level of abstraction.</li>
+<li>Recognise common code smells.</li>
+<li>Refactor a messy program step by step, with a test proving nothing changed.</li>
+<li>Write useful comments and give useful code reviews.</li>
+</ul><p class="time">About 60 minutes.</p></section>
+
+<h2>Names</h2>
+<p>A good name says what something is or does, at the level the reader cares about. Compare:</p>
+<table>
+<tr><th>Unclear</th><th>Clear</th><th>Why</th></tr>
+<tr><td><code>d</code></td><td><code>daysSinceLastLogin</code></td><td>says what it measures, and the unit</td></tr>
+<tr><td><code>list2</code></td><td><code>overdueLoans</code></td><td>says what's in it</td></tr>
+<tr><td><code>process()</code></td><td><code>chargeCustomer()</code></td><td>every function “processes”; say what it does</td></tr>
+<tr><td><code>flag</code></td><td><code>isExpired</code></td><td>booleans read as yes/no questions</td></tr>
+<tr><td><code>Manager</code>, <code>Helper</code>, <code>Utils</code></td><td><code>InvoiceStore</code>, <code>Retry</code></td><td>vague nouns attract unrelated code</td></tr>
+</table>
+<p>Short names are fine in small scopes: <code>i</code> in a three-line loop, <code>x</code> and <code>y</code> for coordinates. The wider a name's scope, the more descriptive it should be.</p>
+
+<h2>Functions</h2>
+<ul>
+<li><strong>Small</strong>: if you need to scroll, it probably does several things.</li>
+<li><strong>One level of abstraction</strong>: a function either describes steps (“validate, price, save”) or does detailed work (string indexes, arithmetic), not both.</li>
+<li><strong>Few parameters</strong>: three or more, especially booleans, suggests a missing object or a function doing two jobs. <code>render(doc, true, false)</code> says nothing at the call site.</li>
+<li><strong>Guard clauses</strong>: handle special cases first and return, instead of nesting the main path deeper and deeper.</li>
+</ul>
+
+<h2>Code smells</h2>
+<p>A <dfn>smell</dfn> isn't a bug; it's a hint that the design could be better:</p>
+<ul>
+<li><strong>Duplicated code</strong>: the same logic in two places will eventually be fixed in only one.</li>
+<li><strong>Long function</strong>, <strong>long parameter list</strong>, <strong>deep nesting</strong>.</li>
+<li><strong>Magic numbers</strong>: what does <code>0.07</code> mean? Name it.</li>
+<li><strong>Type-switching</strong>: <code>if kind == "a" … elif kind == "b"</code> repeated in many places wants polymorphism (lessons 51, 54).</li>
+<li><strong>Primitive obsession</strong>: money as <code>int</code>, dates as <code>str</code> (lesson 57).</li>
+<li><strong>Comments explaining confusing code</strong>: usually better to make the code not confusing.</li>
+</ul>
+
+<h2>A refactoring, step by step</h2>
+<p>Here's a working program that prints an invoice. It's correct, and it's a mess: one long function, cryptic names, magic numbers, a type switch, repeated formatting. We'll keep its output <em>exactly</em> the same while cleaning it up.</p>
+<textarea class="code" data-lang="quill" data-module="before.ql">
+class Inv:
+    static def go(c: str, t: str, it: List[str], q: List[int], p: List[int]) -> str:
+        r = ""
+        r += "INVOICE for " + c + "\n"
+        s = 0
+        for i in range(it.size()):
+            x = q[i] * p[i]
+            s += x
+            r += it[i].padRight(12, " ") + str(q[i]).padLeft(3, " ") + " x " + str(p[i] / 100) + "." + str(p[i] % 100).padLeft(2, "0") + " = " + str(x / 100) + "." + str(x % 100).padLeft(2, "0") + "\n"
+        d = 0
+        if t == "gold":
+            if s > 10000:
+                d = s * 15 / 100
+            else:
+                d = s * 10 / 100
+        elif t == "silver":
+            if s > 10000:
+                d = s * 5 / 100
+        r += "subtotal " + str(s / 100) + "." + str(s % 100).padLeft(2, "0") + "\n"
+        if d > 0:
+            r += "discount -" + str(d / 100) + "." + str(d % 100).padLeft(2, "0") + "\n"
+        tx = (s - d) * 20 / 100
+        r += "tax " + str(tx / 100) + "." + str(tx % 100).padLeft(2, "0") + "\n"
+        r += "TOTAL " + str((s - d + tx) / 100) + "." + str((s - d + tx) % 100).padLeft(2, "0") + "\n"
+        return r
+</textarea>
+<p><strong>Step 0: pin the behaviour down.</strong> Before touching anything, write a test that records the current output for several inputs, covering each customer tier and both sides of the 100.00 threshold. This is a <dfn>characterisation test</dfn>: it doesn't say the output is <em>right</em>, only that it mustn't change.</p>
+<p><strong>The refactored version</strong>, reached in small steps, each followed by running the test:</p>
+<ol>
+<li><em>Rename</em>: <code>s</code> → <code>subtotal</code>, <code>d</code> → <code>discount</code>, <code>it/q/p</code> → a list of <code>Line</code> objects (fixing a long parameter list and three parallel lists that could fall out of step).</li>
+<li><em>Extract function</em>: the money formatting, repeated five times, becomes <code>Money.show</code>.</li>
+<li><em>Name the magic numbers</em>: <code>TAX_PERCENT</code>, <code>BIG_ORDER</code>. Quill has no constants, so they're small static methods.</li>
+<li><em>Replace conditional with polymorphism</em>: tiers become classes implementing <code>Tier</code>, so adding a tier no longer means editing the invoice code.</li>
+<li><em>Compose</em>: <code>render</code> now reads like a description of an invoice.</li>
+</ol>
+<textarea class="code" data-lang="quill" data-module="after.ql">
+class Money:
+    static def show(cents: int) -> str:
+        return str(cents / 100) + "." + str(cents % 100).padLeft(2, "0")
+
+class Rules:
+    static def taxPercent() -> int:
+        return 20
+    static def bigOrder() -> int:          # in cents: 100.00
+        return 10000
+
+interface Tier:
+    def discount(self, subtotal: int) -> int
+
+class Regular < Tier:
+    def discount(self, subtotal: int) -> int:
+        return 0
+
+class Silver < Tier:
+    def discount(self, subtotal: int) -> int:
+        if subtotal > Rules.bigOrder():
+            return subtotal * 5 / 100
+        return 0
+
+class Gold < Tier:
+    def discount(self, subtotal: int) -> int:
+        if subtotal > Rules.bigOrder():
+            return subtotal * 15 / 100
+        return subtotal * 10 / 100
+
+class Line:
+    item: str
+    qty: int
+    unitCents: int
+    def init(self, item: str, qty: int, unitCents: int):
+        self.item = item
+        self.qty = qty
+        self.unitCents = unitCents
+    def total(self) -> int:
+        return self.qty * self.unitCents
+    def render(self) -> str:
+        return self.item.padRight(12, " ") + str(self.qty).padLeft(3, " ") + " x " + Money.show(self.unitCents) + " = " + Money.show(self.total())
+
+class Invoice:
+    customer: str
+    tier: Tier
+    lines: List[Line]
+    def init(self, customer: str, tier: Tier, lines: List[Line]):
+        self.customer = customer
+        self.tier = tier
+        self.lines = lines
+
+    def subtotal(self) -> int:
+        sum = 0
+        for l in self.lines:
+            sum += l.total()
+        return sum
+
+    def render(self) -> str:
+        out = new List[str]()
+        out.add("INVOICE for " + self.customer)
+        for l in self.lines:
+            out.add(l.render())
+        subtotal = self.subtotal()
+        discount = self.tier.discount(subtotal)
+        taxed = subtotal - discount
+        tax = taxed * Rules.taxPercent() / 100
+        out.add("subtotal " + Money.show(subtotal))
+        if discount > 0:
+            out.add("discount -" + Money.show(discount))
+        out.add("tax " + Money.show(tax))
+        out.add("TOTAL " + Money.show(taxed + tax))
+        return "\n".join(out) + "\n"
+
+class Tiers:                               # the one place that maps names to classes
+    static def named(name: str) -> Tier:
+        if name == "gold":
+            return new Gold()
+        if name == "silver":
+            return new Silver()
+        return new Regular()
+</textarea>
+<p>The characterisation test runs both versions on the same inputs and compares the text:</p>
+<textarea class="code" data-lang="quill" data-run>
+bring before
+bring after
+
+class Main:
+    static def main():
+        tiers = ["gold", "gold", "silver", "silver", "regular"]
+        qtys = [[2, 3], [1, 1], [3, 2], [1, 1], [4, 2]]
+        same = 0
+        for k in range(tiers.size()):
+            items = ["pen", "notebook"]
+            prices = [250, 4999]
+            if k % 2 == 1:
+                prices = [150, 900]                     # small orders: under the threshold
+            old = Inv.go("Ada", tiers[k], items, qtys[k], prices)
+            lines = new List[Line]()
+            for i in range(items.size()):
+                lines.add(new Line(items[i], qtys[k][i], prices[i]))
+            fresh = new Invoice("Ada", Tiers.named(tiers[k]), lines).render()
+            if old == fresh:
+                same += 1
+            else:
+                print("DIFFERENT for case", k)
+                print(old)
+                print(fresh)
+        print(same, "of", tiers.size(), "cases produce identical invoices")
+        print()
+        print(new Invoice("Ada", new Gold(), [new Line("pen", 2, 250), new Line("notebook", 1, 4999)]).render())
+</textarea>
+<p>The new version is longer in lines, and that's fine. Each piece has a name and a single job; you can change the tax rule, add a tier or change the money format by touching one small, obvious place. And the test proves the output didn't change.</p>
+
+<div class="quiz"><p>What's the purpose of a characterisation test before refactoring?</p>
+<button>To prove the old code was correct</button><button data-correct>To detect any change in behaviour while you restructure the code</button><button>To measure performance</button>
+<p class="why">Refactoring means same behaviour, better structure. The test records today's behaviour, right or wrong, so you know you preserved it.</p></div>
+
+<h2>Refactoring discipline</h2>
+<ul>
+<li><strong>Small steps, test after each.</strong> If a test fails, you know exactly which change broke it.</li>
+<li><strong>Never refactor and change behaviour in the same step.</strong> Clean up first (tests stay green), then make the change.</li>
+<li><strong>Commit after each green step</strong>, so any step can be undone.</li>
+<li><strong>The rule of three</strong>: the first time, just write it; the second time, notice the duplication; the third time, extract it. Premature abstraction is as harmful as duplication.</li>
+</ul>
+
+<h2>Comments</h2>
+<p>Comments should say <em>why</em>, not <em>what</em>. The code already says what.</p>
+<textarea class="code" data-lang="quill">
+# bad: repeats the code
+i += 1                      # add one to i
+
+# good: explains a decision the code can't
+# Retry at most 3 times: the payment provider rate-limits after 5 calls a minute.
+attempts = 3
+
+# good: warns about a non-obvious trap
+# Must run before loadPlugins(): plugins read the config in their init().
+loadConfig()
+</textarea>
+<p>When you feel the need to explain <em>what</em> a block does, try extracting it into a well-named method instead. A comment can go stale; a method name is part of the code.</p>
+
+<h2>Code review</h2>
+<p>Reviewing others' code (and having yours reviewed) is the fastest way to learn. A good review:</p>
+<ul>
+<li>Checks correctness first: edge cases, error handling, tests for the change.</li>
+<li>Then clarity: would a newcomer understand it? Are names honest?</li>
+<li>Then design: does it fit the architecture (lesson 74)? Is anything duplicated?</li>
+<li>Is specific and kind: “this loop skips the last item when n is odd; add a test?” beats “this is wrong”.</li>
+<li>Distinguishes must-fix from personal preference.</li>
+</ul>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Refactoring without tests, then discovering weeks later that behaviour changed.</li>
+<li>Huge “cleanup” commits mixed with feature changes, impossible to review.</li>
+<li>Abstracting too early: an interface for something that will only ever have one implementation.</li>
+<li>Consistency fights: agree on a style once, then follow it.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add a “platinum” tier (20% off always) to the refactored invoice. Which files changed? Now imagine doing it in the original.</p></li>
+<li><p>The original had a subtle trap: <code>Inv.go</code> takes three parallel lists. Write a call that passes lists of different lengths. What happens, and why can't it happen with <code>Line</code>?</p></li>
+<li><p>Pick one of your earlier projects (p1–p4) and find three smells. Refactor one, with a characterisation test.</p></li>
+<li><p>Rename everything in this function so it needs no comment:</p>
+<textarea class="code" data-lang="quill">
+static def f(a: List[int], b: int) -> int:
+    c = 0
+    for x in a:
+        if x > b:
+            c += 1
+    return c
+</textarea>
+<details><summary>Show answer</summary><p><code>static def countAbove(values: List[int], threshold: int) -> int</code>, with <code>count</code> and <code>v</code> inside.</p></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>What is refactoring?</summary><p>Changing code's structure without changing its behaviour.</p></details>
+<details><summary>What should a comment explain?</summary><p>Why: decisions, constraints and traps that the code itself can't express.</p></details>
+<details><summary>What's the rule of three?</summary><p>Extract duplicated code when it appears the third time, not before.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Names carry meaning; functions are small and at one level of abstraction.</li>
+<li>Smells hint at better designs: duplication, magic numbers, type switches.</li>
+<li>Refactor in small, tested steps, never mixed with behaviour changes.</li>
+<li>Comments say why; reviews check correctness, clarity, then design.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

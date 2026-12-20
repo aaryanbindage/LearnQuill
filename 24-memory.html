@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Quill manages memory</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="24-memory">
+<main><article>
+<h1>How Quill manages memory</h1>
+<p class="lede">Every <code>new</code> takes a little memory, and every string you build takes some too. You've never freed any of it, yet your programs don't run out. This lesson opens the lid: where objects live, how Quill knows when to free them, and why it frees them the instant they're no longer needed.</p>
+
+<section class="goals"><h2>In this lesson you will</h2><ul>
+<li>Tell the difference between values and references.</li>
+<li>Understand the stack and the heap.</li>
+<li>Follow reference counting step by step, using <code>heap_live()</code>.</li>
+<li>See why release is immediate, and compare it with garbage collection.</li>
+</ul><p class="time">About 50 minutes.</p></section>
+
+<h2>Values and references</h2>
+<p>An <code>int</code>, <code>float</code> or <code>bool</code> variable holds the number itself. Copy it and you get a separate number. An object variable is different: it holds a <dfn>reference</dfn>, an address saying where the object is. Copy it and you get a second reference to the <em>same</em> object.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Box:
+    n: int
+
+class Main:
+    static def main():
+        a = 5
+        b = a
+        b += 1
+        print("ints:", a, b)          # separate values
+
+        x = new Box()
+        y = x                         # same object, two names
+        y.n = 99
+        print("objects:", x.n, y.n)
+        print("same object?", x == y)
+</textarea>
+<p>Strings are references too, but they can't be changed, so you'll never notice the sharing. That's one reason Quill made them immutable.</p>
+
+<h2>The stack and the heap</h2>
+<p>When a method runs, its local variables live in a small area called its <dfn>stack frame</dfn>. The frame appears when the method is called and disappears when it returns, so locals are free to create and destroy.</p>
+<p>Objects can outlive the method that created them (you can return them, or store them in a field), so they can't live in a frame. They live on the <dfn>heap</dfn>, a big pool of memory. A local variable of class type is a small reference on the stack pointing at an object on the heap.</p>
+<pre>  stack (Main.main)          heap
+  ┌──────────────┐          ┌───────────────┐
+  │ a = 5        │          │ Box  n = 99   │◀─┐
+  │ x ───────────┼─────────▶│ refs: 2       │  │
+  │ y ───────────┼──────────┴───────────────┘──┘
+  └──────────────┘</pre>
+<p>The heap needs managing: something has to decide when an object is no longer used and give its memory back. In C, that's you, and forgetting is a famous source of bugs. In Quill, it's automatic.</p>
+
+<h2>Reference counting</h2>
+<p>Every heap object carries a hidden number: how many references point at it. Assigning a reference adds one. When a variable is overwritten, set to <code>null</code> or goes out of scope, its object loses one. When the count reaches zero, nobody can ever reach the object again, so Quill frees it right there.</p>
+<p><code>heap_live()</code> tells you how many heap objects exist, which lets us watch this happen:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Node:
+    value: int
+    def init(self, v: int):
+        self.value = v
+
+class Main:
+    static def main():
+        base = heap_live()
+        a = new Node(1)
+        print("after new:       ", heap_live() - base)     # 1
+        b = a
+        print("after b = a:     ", heap_live() - base)     # still 1: one object, two refs
+        a = null
+        print("after a = null:  ", heap_live() - base)     # still 1: b holds it
+        b = null
+        print("after b = null:  ", heap_live() - base)     # 0: freed right here
+</textarea>
+
+<h3>Objects inside objects</h3>
+<p>When an object is freed, the references in its fields go away too, which can free more objects, and so on down the chain:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Link:
+    next: Link
+    def init(self, next: Link):
+        self.next = next
+
+class Main:
+    static def main():
+        base = heap_live()
+        chain = new Link(new Link(new Link(null)))
+        print("live:", heap_live() - base)
+        chain = null                      # the first link dies, then the second, then the third
+        print("live:", heap_live() - base)
+</textarea>
+
+<h3>Locals die at the end of their block</h3>
+<textarea class="code" data-lang="quill" data-run>
+class Temp:
+    n: int
+
+class Main:
+    static def work() -> int:
+        t = new Temp()
+        t.n = 42
+        return t.n                    # t is released as the method returns
+
+    static def main():
+        base = heap_live()
+        for i in range(100000):
+            Main.work()
+        print("objects left after 100000 calls:", heap_live() - base)
+</textarea>
+<p>A hundred thousand objects were made and not one is left over. Memory use stays flat however long the loop runs.</p>
+
+<div class="quiz"><p>After <code>a = new Node(1)</code>, <code>b = a</code>, <code>c = b</code>, <code>a = null</code>, how many references does the node have?</p>
+<button>0, it has been freed</button><button>1</button><button data-correct>2</button><button>3</button>
+<p class="why">Three references were made (a, b, c) and one was removed (a). b and c still point at it.</p></div>
+
+<h2>Strings count too</h2>
+<p>Building a string with <code>+</code> creates a new string on the heap. String literals are special: they're baked into the program and never freed, so <code>heap_live()</code> doesn't count them.</p>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        base = heap_live()
+        s = "hello"                         # a literal: not on the heap
+        print(heap_live() - base)
+        t = s + " world"                    # a new heap string
+        print(heap_live() - base)
+        t = t + "!"                         # new string; the old one is freed
+        print(heap_live() - base, t)
+</textarea>
+
+<h2>Why not garbage collection?</h2>
+<p>Java, Python, Go and JavaScript use a <dfn>garbage collector</dfn>: every so often, it pauses to find unreachable objects and frees them in bulk. Reference counting takes a different deal:</p>
+<table>
+<tr><th></th><th>Reference counting (Quill, Swift)</th><th>Tracing GC (Java, Go, JS)</th></tr>
+<tr><td>When is memory freed?</td><td>Immediately, at a predictable point</td><td>Later, when the collector runs</td></tr>
+<tr><td>Pauses</td><td>None, but every assignment does a little work</td><td>Occasional pauses</td></tr>
+<tr><td>Cycles</td><td>Leak unless you use <code>weak</code></td><td>Collected automatically</td></tr>
+<tr><td>Destructors</td><td>Run at a known moment, good for closing files</td><td>Run some time later, or never</td></tr>
+</table>
+<p>The one real weakness is cycles, objects that point at each other in a loop. The next lesson is all about them.</p>
+
+<div class="callout mistake"><span class="label">Common mistakes</span><ul>
+<li>Expecting <code>b = a</code> to copy an object. It copies the reference. Write a <code>copy()</code> method if you need a separate object.</li>
+<li>Comparing objects with <code>==</code> and expecting their contents to be compared. <code>==</code> on objects asks “is it the same object?”.</li>
+<li>Worrying about freeing things. You don't need to: set a field to <code>null</code> only when you want to let go of something early.</li>
+</ul></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Give <code>Box</code> a <code>copy()</code> method that returns a new box with the same value, and show that changing the copy doesn't change the original.</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Box:
+    n: int
+    def copy(self) -> Box:
+        b = new Box()
+        b.n = self.n
+        return b
+
+class Main:
+    static def main():
+        a = new Box()
+        a.n = 1
+        c = a.copy()
+        c.n = 2
+        print(a.n, c.n, a == c)
+</textarea></details></li>
+<li><p>Build a list of 1000 nodes, print <code>heap_live()</code> relative to a base, then call <code>clear()</code> and print it again. How many heap objects did the list itself account for?</p>
+<details><summary>Show answer</summary>
+<textarea class="code" data-lang="quill" data-run>
+class Node:
+    v: int
+
+class Main:
+    static def main():
+        base = heap_live()
+        xs = new List[Node]()
+        for i in range(1000):
+            xs.add(new Node())
+        print("with nodes:", heap_live() - base)
+        xs.clear()
+        print("after clear:", heap_live() - base)    # the list and its storage remain
+</textarea></details></li>
+</ol></section>
+
+<section class="checkpoint"><h2>Checkpoint</h2>
+<details><summary>Where do objects live, and where do local variables live?</summary><p>Objects on the heap; locals (including references to objects) in the method's stack frame.</p></details>
+<details><summary>When exactly is an object freed?</summary><p>The moment its reference count drops to zero.</p></details>
+<details><summary>What does reference counting struggle with?</summary><p>Cycles: objects that refer to each other never reach zero.</p></details>
+</section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>Basic values are copied; objects are shared through references.</li>
+<li>Locals live on the stack; objects live on the heap.</li>
+<li>Each object counts its references and is freed the instant the count hits zero.</li>
+<li><code>heap_live()</code> lets you watch and test this.</li>
+</ul></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>
