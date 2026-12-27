@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coming from JavaScript</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+<style>
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+@media (max-width: 860px) { .pair { grid-template-columns: 1fr; } }
+table.map td:first-child, table.map td:nth-child(2) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; }
+</style>
+</head>
+<body data-slug="from-js">
+<main><article>
+<h1>Coming from JavaScript</h1>
+<p class="lede">You already know how to program, so you don't need to start at lesson 0. This page maps what you know in JavaScript and TypeScript onto Quill, shows the handful of ideas that are genuinely different, and walks through moving real code over: either rewriting a module, or keeping your Next.js app and moving its logic into Quill one file at a time.</p>
+
+<section class="goals"><h2>On this page</h2><ul>
+<li>A cheat sheet from JS/TS syntax to Quill.</li>
+<li>The six mindset shifts that trip up JavaScript developers.</li>
+<li>Porting a real function, step by step.</li>
+<li>Callbacks and closures without first-class functions.</li>
+<li>Migrating gradually: compile Quill to TypeScript and import it into Next.js.</li>
+<li>Which lessons to read next, and which to skip.</li>
+</ul><p class="time">About 45 minutes.</p></section>
+
+<h2>The cheat sheet</h2>
+<table class="map">
+<tr><th>JavaScript / TypeScript</th><th>Quill</th><th>Notes</th></tr>
+<tr><td>let x = 5; const y = "a"</td><td>x = 5<br>y = "a"</td><td>The first assignment declares; the type is inferred and fixed. No <code>const</code>: every variable can change.</td></tr>
+<tr><td>let n: number = 0</td><td>n: int = 0</td><td>Numbers are <code>int</code> or <code>float</code>. Lesson 3.</td></tr>
+<tr><td>function f(a) {…}</td><td>static def f(a: int) -&gt; int:</td><td>All code lives in classes; a free function is a <code>static def</code>. Lesson 7.</td></tr>
+<tr><td>class Dog extends Animal</td><td>class Dog &lt; Animal:</td><td>Interfaces go in the same list: <code>class Dog &lt; Animal, Named:</code>. Lesson 9.</td></tr>
+<tr><td>constructor(name) {…}</td><td>def init(self, name: str):</td><td>Created with <code>new Dog("Rex")</code>, exactly as in JS.</td></tr>
+<tr><td>this.name</td><td>self.name</td><td><code>self</code> is always written explicitly as the first parameter.</td></tr>
+<tr><td>super(name); super.speak()</td><td>super.init(name); super.speak()</td><td></td></tr>
+<tr><td>#secret, private x</td><td>private secret: str</td><td>Also <code>protected</code>. Checked at compile time. Lesson 10.</td></tr>
+<tr><td>[1, 2, 3]</td><td>[1, 2, 3]</td><td>A <code>List[int]</code>: one element type. Lesson 13.</td></tr>
+<tr><td>arr.push(x); arr.length</td><td>xs.add(x); xs.size()</td><td>Also <code>insert</code>, <code>removeAt</code>, <code>pop</code>, <code>indexOf</code>, <code>contains</code>, <code>sort</code>.</td></tr>
+<tr><td>new Map([["a", 1]])</td><td>{"a" -&gt; 1}</td><td>A <code>Map[str, int]</code>. <code>m["a"]</code>, <code>m.has</code>, <code>m.getOr</code>, <code>m.keys()</code>. Lesson 14.</td></tr>
+<tr><td>{ name: "Ada", age: 36 }</td><td>a class with fields</td><td>No object literals or structural types: name the shape.</td></tr>
+<tr><td>new Set(["a"])</td><td>{"a"}</td><td>A <code>Set[str]</code>, with union, intersect, difference. Lesson 15.</td></tr>
+<tr><td>for (const x of xs)</td><td>for x in xs:</td><td>Over a map, <code>for k in m</code> gives keys; <code>for k, v in m</code> gives both.</td></tr>
+<tr><td>for (let i = 0; i &lt; n; i++)</td><td>for i in range(n):</td><td><code>range(a, b)</code> too; no step argument. Lesson 6.</td></tr>
+<tr><td>if / else if / else</td><td>if / elif / else</td><td>Blocks are indentation, like Python. No <code>switch</code>, and no <code>c ? a : b</code>.</td></tr>
+<tr><td>a === b, a !== b</td><td>a == b, a != b</td><td>Strings compare by value, objects by identity. There's no loose <code>==</code>.</td></tr>
+<tr><td>&amp;&amp;, ||, !</td><td>and, or, not</td><td></td></tr>
+<tr><td>`Hi ${name}`</td><td>"Hi " + name</td><td>Convert numbers with <code>str(n)</code>: <code>"n=" + str(n)</code>.</td></tr>
+<tr><td>null, undefined</td><td>null</td><td>Only object and <code>str</code> types can be null; numbers and bools never are. Lesson 12.</td></tr>
+<tr><td>a?.b ?? "x"</td><td>explicit checks</td><td>See below.</td></tr>
+<tr><td>typeof x, x instanceof C</td><td>x instanceof C, x as C</td><td>Types are known at compile time, so <code>typeof</code> isn't needed.</td></tr>
+<tr><td>throw new Error("…")</td><td>throw new Error("…")</td><td><code>try</code>/<code>catch Error as e</code>/<code>finally</code>. Lesson 17.</td></tr>
+<tr><td>import { X } from "./x.js"</td><td>bring x</td><td>Brings every class in <code>x.ql</code>. Lesson 18.</td></tr>
+<tr><td>package.json, npm install</td><td>quill.pkg, quill install</td><td>With a lock file. Lesson 31.</td></tr>
+<tr><td>console.log(a, b)</td><td>print(a, b)</td><td></td></tr>
+<tr><td>arr.map / filter / reduce</td><td>a loop, or an interface</td><td>No lambdas: see “Callbacks” below.</td></tr>
+<tr><td>async / await, Promise</td><td>Thread, Mutex</td><td>Real parallel threads, no event loop. Lessons 27 and 76.</td></tr>
+<tr><td>JSON.parse</td><td>a parser class</td><td>Lesson 61 builds one.</td></tr>
+</table>
+
+<h2>Six mindset shifts</h2>
+<h3>1. Types are checked before the program runs</h3>
+<p>It's like TypeScript with <code>strict</code> on, and no <code>any</code> or casts to cheat with. Every variable has one type for its whole life, and a type error is a compile error with a line number, never a runtime surprise. You write fewer annotations than you'd expect, because locals are inferred from their first value.</p>
+
+<h3>2. Integer division is integer division</h3>
+<textarea class="code" data-lang="quill" data-run>
+class Main:
+    static def main():
+        print(7 / 2, 7.0 / 2, 7 % 3, -7 / 2)      # int / int stays an int
+        print(0.1 + 0.2, 0.1 + 0.2 == 0.3)       # floats behave as in JS
+        print(9007199254740993, 9007199254740992 + 1)   # ints are 64-bit: exact past 2^53
+        items = 3
+        price = 2.5
+        print("total: " + str(items * price))    # no template literals: str() and +
+        print("2" + str(2), "2".toInt() + 2)     # no implicit conversion either way
+</textarea>
+<p>JavaScript has one number type; Quill has two. <code>7 / 2</code> is <code>3</code> because both sides are <code>int</code>. Write <code>7.0 / 2</code> or <code>float(a) / b</code> when you want 3.5. In return, an <code>int</code> is a true 64-bit integer: no silent rounding above <code>Number.MAX_SAFE_INTEGER</code>. There's also no automatic conversion between strings and numbers in either direction, so <code>"2" + 2</code> is a compile error rather than <code>"22"</code>.</p>
+
+<h3>3. Null exists only where you allow it</h3>
+<p><code>int</code>, <code>float</code> and <code>bool</code> can't be null. Strings and objects can, and calling a method on a null value stops the program with a clear error. There's no optional chaining, so <code>u?.address?.city ?? "unknown"</code> becomes an explicit check, which also makes you decide what “missing” means:</p>
+<div class="pair">
+<textarea class="code" data-lang="ts">
+function city(u: User | null): string {
+  return u?.address?.city ?? "unknown";
+}
+</textarea>
+<textarea class="code" data-lang="quill">
+static def city(u: User) -> str:
+    if u == null or u.address == null:
+        return "unknown"
+    if u.address.city == null:
+        return "unknown"
+    return u.address.city
+</textarea>
+</div>
+<p>Because <code>or</code> short-circuits, <code>u.address</code> is only read once <code>u</code> is known not to be null.</p>
+
+<h3>4. Everything lives in a class</h3>
+<p>No top-level functions, no top-level variables, no module-level state. A program starts at <code>Main.main()</code>. Groups of helper functions become classes of static methods, like <code>Math</code> in JavaScript. Shared mutable state has to live in an object you pass around. That feels strict for a week, and then it makes dependencies obvious (lesson 74).</p>
+
+<h3>5. Memory is reference counted, not garbage collected</h3>
+<p>Objects are freed the moment their last reference goes away, so <code>deinit</code> runs at a predictable time and there are no GC pauses. The catch: two objects that refer to each other keep each other alive. A parent/child or observer link needs <code>weak</code> on one side (lessons 24–26). This is the one idea with no JavaScript equivalent; read those three lessons even if you skim everything else.</p>
+
+<h3>6. No functions as values</h3>
+<p>There are no arrow functions, closures or function types. Anywhere you'd pass a callback, Quill passes an object that implements an interface. That's the next section.</p>
+
+<div class="quiz"><p>In Quill, what does <code>print(10 / 4)</code> print?</p>
+<button>2.5</button><button data-correct>2</button><button>a compile error</button>
+<p class="why">Both operands are <code>int</code>, so the result is an <code>int</code>, truncated toward zero. <code>10.0 / 4</code> gives 2.5.</p></div>
+
+<h2>Callbacks and closures</h2>
+<p>A JavaScript callback is a function with an implied shape. In Quill you name that shape as an interface, and each callback becomes a small class. A variable the closure captured becomes a field:</p>
+<div class="pair">
+<textarea class="code" data-lang="js">
+const nums = [3, 8, 12, 5, 6, 21];
+console.log(nums.filter(n => n % 2 === 0));
+
+const min = 6;
+console.log(nums.filter(n => n >= min));
+</textarea>
+<textarea class="code" data-lang="quill">
+interface IntTest:
+    def test(self, n: int) -> bool
+
+class IsEven < IntTest:
+    def test(self, n: int) -> bool:
+        return n % 2 == 0
+
+class AtLeast < IntTest:
+    limit: int                 # the captured `min`
+    def init(self, limit: int):
+        self.limit = limit
+    def test(self, n: int) -> bool:
+        return n >= self.limit
+</textarea>
+</div>
+<p>Here it is running, with the generic <code>keep</code> that replaces <code>filter</code>:</p>
+<textarea class="code" data-lang="quill" data-run>
+interface IntTest:                     # the shape of the callback
+    def test(self, n: int) -> bool
+
+class IsEven < IntTest:
+    def test(self, n: int) -> bool:
+        return n % 2 == 0
+
+class AtLeast < IntTest:
+    limit: int                         # a captured variable becomes a field
+    def init(self, limit: int):
+        self.limit = limit
+    def test(self, n: int) -> bool:
+        return n >= self.limit
+
+class Ints:
+    static def keep(xs: List[int], t: IntTest) -> List[int]:
+        out = new List[int]()
+        for x in xs:
+            if t.test(x):
+                out.add(x)
+        return out
+
+    static def show(xs: List[int]) -> str:
+        parts = new List[str]()
+        for x in xs:
+            parts.add(str(x))
+        return "[" + ", ".join(parts) + "]"
+
+class Main:
+    static def main():
+        nums = [3, 8, 12, 5, 6, 21]
+        print(Ints.show(Ints.keep(nums, new IsEven())))
+        min = 6
+        print(Ints.show(Ints.keep(nums, new AtLeast(min))))
+</textarea>
+<p>It's more lines, but each callback now has a name, a type and a place to live, which is exactly the strategy pattern (lesson 54). In practice most <code>map</code>/<code>filter</code> chains simply become a <code>for</code> loop, which in Quill is also the fastest option.</p>
+
+<h2>Porting a function, step by step</h2>
+<p>Here's a typical piece of JavaScript: count the words in a text and return the top <em>n</em>, most frequent first, ties alphabetical.</p>
+<textarea class="code" data-lang="js" data-file="words.js">
+export function topWords(text, n) {
+  const counts = new Map();
+  for (const w of text.toLowerCase().split(" ")) {
+    if (w === "") continue;
+    counts.set(w, (counts.get(w) ?? 0) + 1);
+  }
+  return [...counts]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, n)
+    .map(([w, c]) => `${w}: ${c}`);
+}
+</textarea>
+<p>Translate it in four moves:</p>
+<ol>
+<li><strong>Give it a home.</strong> <code>topWords</code> becomes <code>static def top</code> in a class <code>Words</code>, with typed parameters and a return type: <code>(text: str, n: int) -&gt; List[str]</code>.</li>
+<li><strong>Name the anonymous shapes.</strong> The <code>[word, count]</code> pairs become a small class <code>WordCount</code>.</li>
+<li><strong>Move the comparator onto the class.</strong> <code>List.sort()</code> orders objects by their <code>compareTo</code> method, so the sort callback becomes <code>WordCount.compareTo</code>.</li>
+<li><strong>Unroll the chain.</strong> <code>slice</code> and <code>map</code> become one loop; the template literal becomes <code>+</code> and <code>str()</code>.</li>
+</ol>
+<textarea class="code" data-lang="quill" data-run data-stdin="the cat sat on the mat\nThe dog sat on the log">
+bring std.console
+
+class WordCount:
+    word: str
+    count: int
+
+    def init(self, word: str, count: int):
+        self.word = word
+        self.count = count
+
+    def compareTo(self, other: WordCount) -> int:   # the sort comparator lives on the class
+        if self.count != other.count:
+            return other.count - self.count          # more first
+        if self.word < other.word:
+            return -1                                # then alphabetical
+        if self.word > other.word:
+            return 1
+        return 0
+
+class Words:
+    static def top(text: str, n: int) -> List[str]:
+        counts = new Map[str, int]()
+        for w in text.lower().split(" "):
+            if w.isEmpty():
+                continue
+            counts[w] = counts.getOr(w, 0) + 1
+        rows = new List[WordCount]()
+        for w in counts.keys():
+            rows.add(new WordCount(w, counts[w]))
+        rows.sort()
+        out = new List[str]()
+        for i in range(rows.size().min(n)):
+            out.add(rows[i].word + ": " + str(rows[i].count))
+        return out
+
+class Main:
+    static def main():
+        text = ""
+        line = Console.readLine()
+        while line != null:
+            text += " " + line
+            line = Console.readLine()
+        for row in Words.top(text, 3):
+            print(row)
+</textarea>
+<p>Change the input and run it again. Then check the translation the way you'd check any refactoring (lesson 77): feed both versions the same inputs and compare the outputs.</p>
+
+<h2>Migrating gradually: keep your Next.js app</h2>
+<p>You don't have to rewrite an app to start using Quill. <code>quill ts</code> compiles Quill to TypeScript: the same type checking, the same behaviour, one typed module you import like any other. The <code>next-quill</code> package plugs that into Next.js, so you can move business logic into Quill one module at a time while the UI stays in React.</p>
+<p><strong>1. Install and wrap your config.</strong></p>
+<textarea class="code" data-lang="sh">
+npm install next-quill
+</textarea>
+<textarea class="code" data-lang="js" data-file="next.config.mjs">
+import { withQuill } from "next-quill";
+
+export default withQuill({
+  // your existing Next.js config
+});
+</textarea>
+<p><strong>2. Put Quill code in <code>quill/</code>.</strong> Every <code>.ql</code> file there compiles into <code>quill/index.ts</code> when <code>next dev</code> or <code>next build</code> starts, and again each time you save. Compile errors appear in the browser with their file and line.</p>
+<textarea class="code" data-lang="quill" data-file="quill/words.ql">
+class Words:
+    static def top(text: str, n: int) -> List[str]:
+        ...   # the version above
+</textarea>
+<p><strong>3. Import it.</strong> Classes keep their names; <code>int</code> and <code>float</code> become <code>number</code>, <code>str</code> becomes <code>string</code>. A Quill <code>List</code> converts with <code>toArray</code>, and JavaScript arrays go the other way with <code>List_str.of([...])</code>.</p>
+<textarea class="code" data-lang="tsx" data-file="app/page.tsx">
+import { Words, toArray } from "@/quill";
+
+export default async function Page() {
+  const text = await fetch("https://example.com/post.txt").then((r) => r.text());
+  const top = toArray<string>(Words.top(text, 5));
+  return <ol>{top.map((row) => <li key={row}>{row}</li>)}</ol>;
+}
+</textarea>
+<p>It works in server components and, with <code>"use client"</code>, in the browser. Quill exceptions arrive as ordinary JavaScript <code>Error</code>s.</p>
+<p><strong>4. Move one module at a time.</strong></p>
+<ol>
+<li>Pick logic with clear inputs and outputs: pricing, validation, parsing, scoring, a state machine. Leave UI, fetching and framework glue in TypeScript.</li>
+<li>Write the Quill version next to the old one, and make the old tests run against it.</li>
+<li>Switch the imports, delete the JavaScript, repeat.</li>
+</ol>
+<p>Without Next.js, compile directly: <code>quill ts quill -o src/quill.ts</code>, or <code>npx quill-ts quill --watch</code>.</p>
+
+<div class="callout warn"><span class="label">What changes on the TypeScript target</span><p>The output behaves like native Quill, checked on every runnable example in this course. The exceptions come from JavaScript itself:</p><ul>
+<li>Memory is garbage collected, so <code>deinit</code> doesn't run and <code>weak</code> references never turn null.</li>
+<li>Threads run one after another.</li>
+<li>String lengths count UTF-16 units rather than UTF-8 bytes.</li>
+<li>Raw memory and C libraries aren't available.</li>
+</ul><p>For those, or for speed, build natively with <code>quill build</code>.</p></div>
+
+<div class="quiz"><p>A JavaScript function takes a callback <code>(item) =&gt; boolean</code>. What's the usual Quill translation?</p>
+<button>A function-typed parameter</button><button data-correct>An interface with one method, and a small class per callback</button><button>A string naming the function to call</button>
+<p class="why">Quill has no function values. An interface names the callback's shape, and fields carry anything the closure captured.</p></div>
+
+<h2>What to read next</h2>
+<table>
+<tr><th>Skim (you know this)</th><th>Read carefully (it's different)</th></tr>
+<tr><td>Lessons 1–2, 4–6: printing, variables, strings, conditions, loops</td><td>Lesson 3: numbers, and integer division</td></tr>
+<tr><td>Lesson 8: classes</td><td>Lessons 9–12: inheritance with <code>&lt;</code>, access control, interfaces, null</td></tr>
+<tr><td>Lessons 13–15: collections (just learn the method names)</td><td>Lesson 16: generics, compiled per type like C++ templates</td></tr>
+<tr><td>Lesson 17: exceptions</td><td>Lessons 24–26: reference counting, <code>weak</code> and <code>deinit</code></td></tr>
+<tr><td>Lessons 36–50: data structures and algorithms, if you know them</td><td>Lessons 27 and 76: threads instead of async</td></tr>
+<tr><td></td><td>Lessons 29–35: the native toolchain, which JavaScript doesn't have</td></tr>
+</table>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Port this to Quill, then run both on the same inputs:</p>
+<textarea class="code" data-lang="js">
+function median(xs) {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+</textarea>
+<details><summary>Show answer</summary><p><code>static def median(xs: List[float]) -&gt; float:</code> with <code>s = xs.sorted()</code>, <code>m = s.size() / 2</code> (integer division does the <code>Math.floor</code>), then an <code>if s.size() % 2 == 1</code>. The JS <code>? :</code> becomes an <code>if</code> statement, since Quill has no conditional expression. Using <code>List[float]</code> makes the average a real division.</p></details></li>
+<li><p>Rewrite <code>users.map(u =&gt; u.name).filter(n =&gt; n.startsWith("A"))</code> as a single Quill loop.</p></li>
+<li><p>Translate an event emitter (<code>on(name, fn)</code>, <code>emit(name)</code>) using an interface for listeners. Where would a <code>weak</code> reference avoid a leak? (Lesson 54.)</p></li>
+<li><p>In a Next.js app, move one pure function into <code>quill/</code> with <code>next-quill</code>, and keep its existing tests passing.</p></li>
+</ol></section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>The syntax maps closely: classes, <code>new</code>, exceptions and collections all feel familiar.</li>
+<li>The real differences: static types, <code>int</code> versus <code>float</code>, null only for objects and strings, everything in classes, reference counting, and interfaces instead of callbacks.</li>
+<li>Port by naming the shapes: anonymous objects become classes, callbacks become interfaces, chains become loops.</li>
+<li>Migrate gradually: <code>next-quill</code> compiles Quill to TypeScript inside a Next.js app.</li>
+</ul>
+<p><a class="btn primary" href="03-numbers.html">Start with lesson 3: numbers →</a> <a class="btn" href="index.html">All lessons</a></p></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

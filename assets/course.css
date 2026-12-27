@@ -31,6 +31,11 @@ img, svg { max-width: 100%; }
   border-bottom: 1px solid var(--border); }
 .topbar .brand { font-weight: 750; text-decoration: none; color: var(--text); letter-spacing: -.01em; }
 .topbar .spacer { flex: 1; }
+.topbar .tabs { display: flex; gap: 2px; margin-left: 8px; }
+.topbar .tabs a { font-size: 14px; font-weight: 600; text-decoration: none; color: var(--muted); padding: 6px 12px; border-radius: 8px; }
+.topbar .tabs a:hover { color: var(--text); background: var(--surface-2); }
+.topbar .tabs a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
+@media (max-width: 560px) { .topbar .tabs a { padding: 6px 8px; font-size: 13px; } }
 .btn { font: inherit; font-size: 14px; font-weight: 600; padding: 7px 14px; border-radius: 9px; cursor: pointer;
   border: 1px solid var(--border); background: var(--surface); color: var(--text); text-decoration: none; display: inline-block; }
 .btn:hover { border-color: var(--accent); }
