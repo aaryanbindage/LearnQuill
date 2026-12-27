@@ -35,7 +35,17 @@ img, svg { max-width: 100%; }
 .topbar .tabs a { font-size: 14px; font-weight: 600; text-decoration: none; color: var(--muted); padding: 6px 12px; border-radius: 8px; }
 .topbar .tabs a:hover { color: var(--text); background: var(--surface-2); }
 .topbar .tabs a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
-@media (max-width: 560px) { .topbar .tabs a { padding: 6px 8px; font-size: 13px; } }
+.topbar .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.topbar .tabs::-webkit-scrollbar { display: none; }
+.topbar .tabs a { white-space: nowrap; }
+.topbar .brand { white-space: nowrap; }
+@media (max-width: 560px) {
+  /* phones: the section tabs get a row of their own under the bar */
+  .topbar { flex-wrap: wrap; row-gap: 6px; gap: 8px; padding-bottom: 6px; }
+  .topbar .tabs { order: 10; flex: 1 0 100%; margin-left: 0; }
+  .topbar .tabs a { flex: 1; text-align: center; padding: 5px 6px; font-size: 13px; }
+  .topbar .wide { display: none; }
+}
 .btn { font: inherit; font-size: 14px; font-weight: 600; padding: 7px 14px; border-radius: 9px; cursor: pointer;
   border: 1px solid var(--border); background: var(--surface); color: var(--text); text-decoration: none; display: inline-block; }
 .btn:hover { border-color: var(--accent); }
@@ -200,7 +210,7 @@ ol.steps > li { margin: .5em 0; }
 
 /* mobile nav */
 @media (max-width: 900px) {
-  .shell { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: minmax(0, 1fr); }
   #menuBtn { display: inline-block; }
   .sidebar { position: fixed; inset: 53px 0 0 0; height: auto; z-index: 20; transform: translateX(-100%); transition: transform .2s; width: min(340px, 90vw); box-shadow: 0 10px 40px rgb(0 0 0 / .3); }
   body.nav-open .sidebar { transform: none; }
@@ -244,3 +254,7 @@ ol.steps > li { margin: .5em 0; }
 .hero pre.demo { background: var(--code-bg); color: var(--code-text); border-radius: var(--radius); padding: 16px 18px; font: 14px/1.6 var(--mono); max-width: 560px; overflow-x: auto; margin: 22px 0 6px; }
 .hero pre.demo code { background: none; padding: 0; font: inherit; color: inherit; }
 .monaco-editor .squiggly-error { background-size: 6px 3px; }
+
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+@media (max-width: 860px) { .pair { grid-template-columns: minmax(0, 1fr); } }
+article > pre, article li > pre { overflow-x: auto; max-width: 100%; }

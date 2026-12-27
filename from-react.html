@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coming from React</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-slug="from-react">
+<main><article>
+<h1>Coming from React</h1>
+<p class="lede">You don't have to give up React to use Quill. Keep React for what it's good at, which is drawing the screen and handling events, and move the rules of your app into Quill: the models, validation, pricing, scoring and state machines. Quill compiles to a typed TypeScript module that you import like any other.</p>
+
+<section class="goals"><h2>On this page</h2><ul>
+<li>Where to draw the line between React and Quill.</li>
+<li>Setting up a Vite + React app with <code>vite-plugin-quill</code>.</li>
+<li>Why Quill objects and React state need a bridge, and the <code>useQuill</code> hook that provides it.</li>
+<li>A complete to-do model written in Quill and driven from React.</li>
+<li>Patterns for reducers, derived data, errors and memoization.</li>
+</ul><p class="time">About 35 minutes. If you haven't yet, read <a href="from-js.html">Coming from JavaScript</a> first: it covers the language itself.</p></section>
+
+<h2>Where to draw the line</h2>
+<table>
+<tr><th>Stays in React (TypeScript)</th><th>Moves to Quill</th></tr>
+<tr><td>Components, JSX, styling</td><td>Domain models: carts, documents, game boards</td></tr>
+<tr><td>Event handlers, routing, forms</td><td>Validation and business rules</td></tr>
+<tr><td>Data fetching, <code>async</code>/<code>await</code></td><td>Parsing, formatting, calculations</td></tr>
+<tr><td>Hooks, context, animation</td><td>State machines, undo stacks, search indexes</td></tr>
+</table>
+<p>A good test: if the code would make sense in a command-line program, it can be Quill. Code like that is easy to unit test natively with <code>quill run</code>, and it gets compile-time types without any <code>any</code>.</p>
+
+<h2>Setting up</h2>
+<p>In a Vite + React project (<code>npm create vite@latest</code>, React + TypeScript):</p>
+<textarea class="code" data-lang="sh">
+npm install vite-plugin-quill
+</textarea>
+<textarea class="code" data-lang="ts" data-file="vite.config.ts">
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import quill from "vite-plugin-quill";
+
+export default defineConfig({
+  plugins: [quill(), react()],
+});
+</textarea>
+<p>Put Quill files in <code>src/quill/</code>. When <code>npm run dev</code> or <code>npm run build</code> starts, every <code>.ql</code> file there is compiled into <code>src/quill/index.ts</code>. In development:</p>
+<ul>
+<li>Saving a <code>.ql</code> file recompiles and reloads the page.</li>
+<li>A type error opens Vite's error overlay at the right file and line.</li>
+</ul>
+<p>Using Next.js instead? <code>next-quill</code> does the same job there: see <a href="from-js.html">Coming from JavaScript</a>. The <code>useQuill</code> hook below works in both.</p>
+
+<h2>The one real difference: mutation</h2>
+<p>React decides whether to re-render by comparing values: a new array or a new object means something changed. Quill objects are ordinary mutable objects. <code>cart.add(...)</code> changes the cart in place, and the cart is still the same object, so if you keep one in <code>useState</code> and mutate it, React sees no change and the screen goes stale.</p>
+<div class="callout warn"><span class="label">Don't</span><p><code>const [cart] = useState(() =&gt; new Cart()); cart.add("ink", 1, 850);</code> changes the cart, but nothing re-renders.</p></div>
+<p><code>useQuill</code> from <code>vite-plugin-quill/react</code> is the bridge. It creates the object once and gives you an <code>update</code> function. Make every change through <code>update</code>: it runs your change and then re-renders.</p>
+<textarea class="code" data-lang="tsx">
+import { useQuill } from "vite-plugin-quill/react";
+import { Cart } from "./quill";
+
+const [cart, update, version] = useQuill(() => new Cart("Ada"));
+
+update((c) => c.add("ink", 1, 850));     // change, then re-render
+const total = cart.total();               // read freely during render
+</textarea>
+<p>The hook is nine lines, and you can write the same thing yourself: a <code>useRef</code> to hold the object and a <code>useReducer</code> counter to force a render. <code>version</code> is that counter. Put it in the dependency list of any <code>useMemo</code> or <code>useEffect</code> that reads the object, because the object itself never changes identity:</p>
+<textarea class="code" data-lang="tsx">
+const rows = useMemo(() => toArray<string>(cart.receipt()), [cart, version]);
+</textarea>
+
+<div class="quiz"><p>A component keeps a Quill <code>Board</code> in <code>useState</code> and calls <code>board.move(3)</code> in a click handler. What happens?</p>
+<button>React re-renders with the new board</button><button data-correct>The board changes, but React doesn't re-render</button><button>React throws an error about mutation</button>
+<p class="why">The state value is still the same object, so React's comparison says nothing changed. Make the change through <code>useQuill</code>'s <code>update</code>.</p></div>
+
+<h2>A to-do list, model in Quill</h2>
+<p>Here is the model. It holds no React and no DOM, so you can run it right here:</p>
+<textarea class="code" data-lang="quill" data-run>
+class Todo:
+    title: str
+    done: bool
+
+    def init(self, title: str):
+        if title.trim().isEmpty():
+            throw new Error("a todo needs a title")
+        self.title = title.trim()
+        self.done = false
+
+class TodoList:                       # the model: what React would keep in state
+    items: List[Todo]
+    filter: str                       # "all", "open" or "done"
+
+    def init(self):
+        self.items = new List[Todo]()
+        self.filter = "all"
+
+    def add(self, title: str):
+        self.items.add(new Todo(title))
+
+    def toggle(self, t: Todo):
+        t.done = not t.done
+
+    def clearDone(self):
+        kept = new List[Todo]()
+        for t in self.items:
+            if not t.done:
+                kept.add(t)
+        self.items = kept
+
+    def visible(self) -> List[Todo]:  # derived data: computed, never stored
+        out = new List[Todo]()
+        for t in self.items:
+            if self.filter == "all" or (self.filter == "done") == t.done:
+                out.add(t)
+        return out
+
+    def remaining(self) -> int:
+        n = 0
+        for t in self.items:
+            if not t.done:
+                n += 1
+        return n
+
+class Main:
+    static def show(list: TodoList):
+        for t in list.visible():
+            mark = "[ ]"
+            if t.done:
+                mark = "[x]"
+            print(mark, t.title)
+        print(str(list.remaining()) + " left")
+
+    static def main():
+        list = new TodoList()
+        list.add("write the model in Quill")
+        list.add("  draw it in React  ")
+        list.add("ship it")
+        list.toggle(list.items[0])
+        Main.show(list)
+        list.filter = "open"
+        print("-- open --")
+        Main.show(list)
+        try:
+            list.add("   ")
+        catch Error as e:
+            print("error:", e.message)
+        list.clearDone()
+        print("after clearDone:", list.items.size())
+</textarea>
+<p>Notice what <em>isn't</em> stored: <code>visible()</code> and <code>remaining()</code> are computed from the items each time. That's the same rule as React's "don't store derived state", and it means the model can never disagree with itself. Validation lives in the model too. A blank title throws, so every screen that adds a to-do gets the same check.</p>
+<p>And here is the whole React side:</p>
+<textarea class="code" data-lang="tsx" data-file="src/Todos.tsx">
+import { useState } from "react";
+import { useQuill } from "vite-plugin-quill/react";
+import { TodoList, Todo, toArray } from "./quill";
+
+export default function Todos() {
+  const [list, update] = useQuill(() => new TodoList());
+  const [title, setTitle] = useState("");
+  const [error, setError] = useState("");
+
+  const add = () => {
+    try {
+      update((l) => l.add(title));      // Quill validates; React just reports
+      setTitle("");
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  return (
+    <section>
+      <input value={title} onChange={(e) => setTitle(e.target.value)} />
+      <button onClick={add}>Add</button>
+      {error && <p role="alert">{error}</p>}
+      <ul>
+        {toArray<Todo>(list.visible()).map((t, i) => (
+          <li key={i} onClick={() => update((l) => l.toggle(t))}>
+            {t.done ? "✓ " : ""}{t.title}
+          </li>
+        ))}
+      </ul>
+      <p>{list.remaining()} left</p>
+      <select value={list.filter} onChange={(e) => update((l) => { l.filter = e.target.value; })}>
+        <option value="all">All</option><option value="open">Open</option><option value="done">Done</option>
+      </select>
+      <button onClick={() => update((l) => l.clearDone())}>Clear done</button>
+    </section>
+  );
+}
+</textarea>
+<p>Three things to notice:</p>
+<ul>
+<li>The component has no logic of its own. It only reads from the model and turns events into <code>update</code> calls.</li>
+<li><code>toggle</code> takes the <code>Todo</code> itself, not a position: with a filter on, the <code>i</code>th visible item isn't the <code>i</code>th item in the list. Passing objects instead of indexes avoids a whole class of bugs.</li>
+<li>A Quill <code>throw new Error(...)</code> arrives as an ordinary JavaScript <code>Error</code>. <code>update</code> passes it through, so a normal <code>try</code>/<code>catch</code> works.</li>
+</ul>
+
+<h2>Patterns</h2>
+<h3>Pure functions: just call them</h3>
+<p>Formatting and validation helpers are <code>static def</code>s, so call them during render, with no hook needed: <code>{Money.show(cents)}</code>. They hold no state, so there's nothing for React to track.</p>
+
+<h3>Reducers become methods</h3>
+<p>A <code>useReducer</code> switch over action types turns into one method per action on a Quill class. The compiler checks each "action" and its arguments, which a string-typed action can't give you.</p>
+<div class="pair">
+<textarea class="code" data-lang="ts">
+function reducer(s: State, a: Action) {
+  switch (a.type) {
+    case "add": return { ...s, items: [...s.items, a.item] };
+    case "clear": return { ...s, items: [] };
+  }
+}
+</textarea>
+<textarea class="code" data-lang="quill">
+class Basket:
+    items: List[str]
+    def add(self, item: str):
+        self.items.add(item)
+    def clear(self):
+        self.items.clear()
+</textarea>
+</div>
+
+<h3>Collections at the boundary</h3>
+<p>Quill lists, maps and sets are their own classes, not JavaScript arrays. Convert where React needs one:</p>
+<ul>
+<li><code>toArray&lt;T&gt;(list)</code> gives an array to <code>.map()</code> in JSX.</li>
+<li><code>map.toObject()</code> gives a plain object.</li>
+<li><code>List_str.of(["a", "b"])</code> goes the other way. The class name says the element type, so a <code>List[int]</code> is <code>List_int</code>.</li>
+</ul>
+<p>Numbers are <code>number</code>, except that an <code>int</code> beyond ±2<sup>53</sup> comes back as a <code>bigint</code>.</p>
+
+<h3>Several components, one model</h3>
+<p>Create the model with <code>useQuill</code> in the parent, then pass the object and <code>update</code> down as props, or put them in a context. Children that are wrapped in <code>memo</code> receive the same object every time, so pass <code>version</code> as a prop as well if they need to re-render.</p>
+
+<h3>Testing</h3>
+<p>Test the model natively. A <code>Main</code> class that drives it (like the one above) runs with <code>quill run</code> in milliseconds, with no browser and no test renderer. Keep the React tests for what React does.</p>
+
+<div class="callout"><span class="label">What doesn't carry over</span><ul>
+<li>No JSX in Quill, and no hooks: Quill code never imports React.</li>
+<li>No closures or callbacks: pass an object that implements an interface (see <a href="from-js.html">Coming from JavaScript</a>).</li>
+<li>No <code>async</code>: fetch in React, then hand the result to Quill.</li>
+<li>Saving a <code>.ql</code> file reloads the page rather than hot-swapping, because objects built from the old classes would keep running old code. Component state resets.</li>
+</ul></div>
+
+<div class="quiz"><p>A filtered list renders <code>visible()</code>. Why should a click handler call <code>update((l) =&gt; l.toggle(t))</code> rather than <code>l.toggle(i)</code>?</p>
+<button>Quill can't take numbers as arguments</button><button data-correct>The index of a visible item isn't its index in the full list</button><button>React keys must be objects</button>
+<p class="why">With a filter on, the <code>i</code>th visible item is a different position in <code>items</code>. Passing the object itself always finds the right one.</p></div>
+
+<section class="exercises"><h2>Exercises</h2><ol>
+<li><p>Add <code>rename(t: Todo, title: str)</code> to the model, with the same validation as <code>init</code>. Don't write it twice: move the check into a private method.</p></li>
+<li><p>Add undo: keep a <code>List[str]</code> of past states (or a stack of actions, as in lesson 38) and an <code>undo()</code> method. Wire it to a button with <code>update</code>.</p></li>
+<li><p>Write a <code>Main</code> class that tests the model: add, toggle, filter, <code>clearDone</code>, and blank titles. Run it natively.</p>
+<details><summary>Show a hint</summary><p>Print what you check, as the example above does, and compare against the output you expect. Lesson 60 shows a tiny assertion helper.</p></details></li>
+<li><p>Take a <code>useReducer</code> from one of your own apps and move it into a Quill class, one action per method.</p></li>
+</ol></section>
+
+<section class="recap"><h2>Recap</h2><ul>
+<li>React draws and handles events; Quill holds the rules and the model.</li>
+<li><code>vite-plugin-quill</code> compiles <code>src/quill/*.ql</code> to typed TypeScript, with a reload on save and errors in the overlay.</li>
+<li>Quill objects are mutable: change them through <code>useQuill</code>'s <code>update</code>, and use <code>version</code> in dependency lists.</li>
+<li>Compute derived data in methods, pass objects rather than indexes, and convert collections at the boundary.</li>
+</ul>
+<p><a class="btn primary" href="08-classes.html">Read lesson 8: classes →</a> <a class="btn" href="index.html">All lessons</a></p></section>
+</article></main>
+<script src="assets/lessons.js"></script>
+<script src="assets/course.js"></script>
+</body>
+</html>

@@ -15,6 +15,9 @@
   const isHome = document.body.dataset.page === "home";
   const ENGINE = new URL("assets/engine/", document.baseURI).href;
 
+  // Top-bar sections: the course itself, then the guides for people coming from elsewhere.
+  const TABS = [["index.html", "Course", ""], ["from-js.html", '<span class="wide">From </span>JavaScript', "from-js"], ["from-react.html", '<span class="wide">From </span>React', "from-react"]];
+
   // ---- theme ----
   try { const t = localStorage.getItem("lq-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
   function toggleTheme() {
@@ -28,9 +31,10 @@
   // ---- top bar ----
   const bar = document.createElement("header");
   bar.className = "topbar";
-  bar.innerHTML = `<button class="btn" id="menuBtn" aria-label="Toggle lesson list">☰ Lessons</button>
+  bar.innerHTML = `<button class="btn" id="menuBtn" aria-label="Toggle lesson list">☰<span class="wide"> Lessons</span></button>
     <a class="brand" href="${isHome ? "./" : "index.html"}">Learn Quill</a>
-    <nav class="tabs" aria-label="Sections"><a href="index.html"${slug !== "from-js" ? ' aria-current="page"' : ""}>Course</a><a href="from-js.html"${slug === "from-js" ? ' aria-current="page"' : ""}>From JavaScript</a></nav>
+    <nav class="tabs" aria-label="Sections">${TABS.map(([href, label, tabSlug]) =>
+      `<a href="${href}"${(tabSlug ? slug === tabSlug : !TABS.some(t => t[2] && t[2] === slug)) ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
     <span class="spacer"></span>
     <button class="btn" id="themeBtn">Theme</button>`;
   document.body.prepend(bar);
