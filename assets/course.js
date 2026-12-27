@@ -29,7 +29,9 @@
   const bar = document.createElement("header");
   bar.className = "topbar";
   bar.innerHTML = `<button class="btn" id="menuBtn" aria-label="Toggle lesson list">☰ Lessons</button>
-    <a class="brand" href="${isHome ? "./" : "index.html"}">Learn Quill</a><span class="spacer"></span>
+    <a class="brand" href="${isHome ? "./" : "index.html"}">Learn Quill</a>
+    <nav class="tabs" aria-label="Sections"><a href="index.html"${slug !== "from-js" ? ' aria-current="page"' : ""}>Course</a><a href="from-js.html"${slug === "from-js" ? ' aria-current="page"' : ""}>From JavaScript</a></nav>
+    <span class="spacer"></span>
     <button class="btn" id="themeBtn">Theme</button>`;
   document.body.prepend(bar);
   bar.querySelector("#themeBtn").onclick = toggleTheme;
@@ -106,6 +108,7 @@
   // ---- static highlighting ----
   const QKW = "class|def|static|return|if|elif|else|while|for|in|new|self|true|false|null|and|or|xor|not|break|continue|pass|weak|public|private|protected|abstract|interface|super|instanceof|as|try|catch|finally|throw|bring|native|deinit";
   const QTYPES = "int|float|bool|str|void";
+  const JSKW = "const|let|var|function|return|if|else|for|while|of|in|new|this|class|extends|import|export|from|default|async|await|try|catch|finally|throw|typeof|instanceof|null|undefined|true|false|type|interface|implements|private|public|readonly|static|switch|case|break|continue";
   const CKW = "int|char|void|return|if|else|while|for|struct|static|const|unsigned|long|double|float|include|define|typedef|sizeof|uint8_t|uint16_t|uint32_t|uint64_t|int64_t|size_t";
   function highlight(code, lang) {
     const e = esc(code);
@@ -115,6 +118,9 @@
     if (lang === "quill") {
       com = "(#[^\\n]*)"; str = '("(?:\\\\.|[^"\\\\\\n])*")';
       typ = "\\b(" + QTYPES + "|[A-Z]\\w*)\\b"; num = "(\\b(?:0x[\\dA-Fa-f_]+|0b[01_]+|\\d[\\d_]*(?:\\.\\d+)?(?:e[-+]?\\d+)?)\\b)"; kw = "\\b(" + QKW + ")\\b";
+    } else if (lang === "js" || lang === "ts" || lang === "tsx") {
+      com = "(\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*)"; str = "(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\])*`)";
+      typ = "\\b(number|string|boolean|void|any|[A-Z]\\w*)\\b"; num = "(\\b\\d+(?:\\.\\d+)?n?\\b)"; kw = "\\b(" + JSKW + ")\\b";
     } else if (lang === "c") {
       com = "(\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*)"; str = "(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*')";
       typ = none; num = "(\\b\\d+(?:\\.\\d+)?\\b)"; kw = "(#?\\b(?:" + CKW + ")\\b)";
@@ -129,7 +135,7 @@
     const cls = ["tk-c", "tk-s", "tk-t", "tk-n", "tk-k"];
     return e.replace(re, (m, ...g) => { const i = g.slice(0, 5).findIndex(x => x !== undefined); return i < 0 ? m : `<span class="${cls[i]}">${m}</span>`; });
   }
-  const LANG_NAME = { quill: "Quill", bash: "Terminal", sh: "Terminal", c: "C", ir: "LLVM IR", asm: "Assembly", toml: "quill.pkg", text: "Text" };
+  const LANG_NAME = { js: "JavaScript", ts: "TypeScript", tsx: "TypeScript (React)", quill: "Quill", bash: "Terminal", sh: "Terminal", c: "C", ir: "LLVM IR", asm: "Assembly", toml: "quill.pkg", text: "Text" };
 
   // ---- Monaco (the editor inside VS Code), loaded on demand from a CDN ----
   const MONACO = "https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min";
