@@ -16,7 +16,7 @@
   const ENGINE = new URL("assets/engine/", document.baseURI).href;
 
   // Top-bar sections: the course itself, then the guides for people coming from elsewhere.
-  const TABS = [["index.html", "Course", ""], ["from-js.html", '<span class="wide">From </span>JavaScript', "from-js"], ["from-react.html", '<span class="wide">From </span>React', "from-react"]];
+  const TABS = [["index.html", "Course", ""], ["from-js.html", '<span class="wide">From </span>JavaScript', "from-js"], ["from-react.html", '<span class="wide">From </span>React', "from-react"], ["docs.html", "Docs", "docs"]];
 
   // ---- theme ----
   try { const t = localStorage.getItem("lq-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
